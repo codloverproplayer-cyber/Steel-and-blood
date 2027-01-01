@@ -1,0 +1,130 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { PauseModal } from './components/PauseModal';
+import { PlayingHud } from './components/PlayingHud';
+import { TitleScreen } from './components/TitleScreen';
+import { TouchControls } from './components/TouchControls';
+import { M1_CARBINE } from './game/constants';
+import { FpsEngine } from './game/FpsEngine';
+import type { HudSnapshot } from './game/types';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  hasWeapon: false,
+  weaponName: 'Unarmed',
+  caliber: M1_CARBINE.caliber,
+  ammo: M1_CARBINE.magSize,
+  magSize: M1_CARBINE.magSize,
+  reserve: M1_CARBINE.reserveStart,
+  reloading: false,
+  reloadProgress: 0,
+  canPickup: false,
+  pickupDistance: 4.6,
+  pickupLabel: M1_CARBINE.name,
+  ads: false,
+  crouching: false,
+  sprinting: false,
+  hp: 100,
+  maxHp: 100,
+  dummyHp: 100,
+  dummyMaxHp: 100,
+  dummyAlive: true,
+  dummyRespawnSec: 0,
+  dummyDistance: 19,
+  kos: 0,
+  shotsFired: 0,
+  shotsHit: 0,
+  headshots: 0,
+  lastHitZone: null,
+  lastDamage: 0,
+  pointerLocked: false,
+  muted: false,
+  fps: 60,
+  quality: 'balanced',
+  sensitivity: 1.0,
+  controlMode: 'auto',
+  isTouchActive: false,
+  spreadPx: 8,
+  hitMarkerId: 0,
+  hitMarkerCrit: false,
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<FpsEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const autostart = new URLSearchParams(window.location.search).get('autostart') === '1';
+    const engine = new FpsEngine(
+      container,
+      {
+        onHudUpdate: (snapshot) => {
+          setHud(snapshot);
+        },
+      },
+      autostart ? 'playing' : 'title'
+    );
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#1b1f1a]">
+      {/* Isolated WebGL canvas host outside re-rendering HUD siblings */}
+      <div ref={mountRef} className="w-full h-full" />
+
+      {hud.phase === 'title' && (
+        <TitleScreen onStart={() => engineRef.current?.startGame()} />
+      )}
+
+      {hud.phase === 'playing' && (
+        <>
+          <PlayingHud
+            hud={hud}
+            onToggleMute={() => engineRef.current?.toggleMute()}
+            onTogglePause={() => engineRef.current?.togglePause()}
+            onPickup={() => engineRef.current?.triggerPickupOrDrop()}
+          />
+          {hud.isTouchActive && (
+            <TouchControls
+              hud={hud}
+              onMove={(nx, ny, sprint) => engineRef.current?.setTouchMove(nx, ny, sprint)}
+              onLookDelta={(dx, dy) => engineRef.current?.addTouchLookDelta(dx, dy)}
+              onFire={(active) => engineRef.current?.setTouchFire(active)}
+              onToggleAds={() => engineRef.current?.toggleTouchAds()}
+              onJump={() => engineRef.current?.triggerJump()}
+              onToggleCrouch={() => engineRef.current?.toggleCrouch()}
+              onReload={() => engineRef.current?.triggerReload()}
+              onPickup={() => engineRef.current?.triggerPickupOrDrop()}
+            />
+          )}
+        </>
+      )}
+
+      {hud.phase === 'paused' && (
+        <PauseModal
+          hud={hud}
+          onResume={() => engineRef.current?.togglePause()}
+          onRestart={() => engineRef.current?.resetRound()}
+          onTitle={() => engineRef.current?.returnToTitle()}
+          onQuality={(preset) => engineRef.current?.setQuality(preset)}
+          onSensitivity={(val) => engineRef.current?.setSensitivity(val)}
+          onControlMode={(mode) => engineRef.current?.setControlMode(mode)}
+          onRespawnDummy={() => engineRef.current?.respawnDummyNow()}
+        />
+      )}
+    </div>
+  );
+}
