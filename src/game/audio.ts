@@ -173,28 +173,81 @@ export class ProceduralAudio {
     osc.stop(t + 0.1);
   }
 
+  playMagOut(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, t);
+    osc.frequency.exponentialRampToValueAtTime(160, t + 0.09);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.075, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.11);
+  }
+
+  playMagIn(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(280, t);
+    osc.frequency.exponentialRampToValueAtTime(520, t + 0.045);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(1400, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.07, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+    osc.connect(lp).connect(g).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.075);
+  }
+
+  playBoltRack(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const stages: Array<[number, number, number]> = [
+      [0, 620, 420],
+      [0.095, 760, 310],
+    ];
+    for (const [offset, f0, f1] of stages) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const st = t + offset;
+      osc.frequency.setValueAtTime(f0, st);
+      osc.frequency.exponentialRampToValueAtTime(f1, st + 0.05);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2100, st);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.06, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.06);
+      osc.connect(lp).connect(g).connect(ctx.destination);
+      osc.start(st);
+      osc.stop(st + 0.07);
+    }
+  }
+
   playReloadComplete(): void {
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
-    const times = [0, 0.09];
-    const freqs = [360, 740];
-    times.forEach((offset, i) => {
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      const st = t + offset;
-      osc.frequency.setValueAtTime(freqs[i], st);
-      osc.frequency.exponentialRampToValueAtTime(freqs[i] * 0.65, st + 0.055);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.065, st);
-      g.gain.exponentialRampToValueAtTime(0.001, st + 0.07);
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1800, st);
-      osc.connect(lp).connect(g).connect(ctx.destination);
-      osc.start(st);
-      osc.stop(st + 0.08);
-    });
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, t);
+    osc.frequency.exponentialRampToValueAtTime(680, t + 0.05);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.045, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.08);
   }
 
   playFootstep(): void {

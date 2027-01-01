@@ -136,3 +136,16 @@ export interface HudSnapshot {
   hitMarkerId: number;
   hitMarkerCrit: boolean;
 }
+
+export interface PickupPromptProjection {
+  visible: boolean;
+  /** Viewport screen coordinates in pixels */
+  x: number;
+  y: number;
+  /** Smoothly interpolated fade-in opacity 0..1 */
+  opacity: number;
+  canPickup: boolean;
+  distance: number;
+  label: string;
+}
+

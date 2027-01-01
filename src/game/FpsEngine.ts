@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  computePickupPromptAlpha,
+  evaluateReloadPose,
+  evaluateSprintArmPose,
+} from './animations';
 import { ProceduralAudio } from './audio';
 import {
   advanceFireClock,
@@ -21,13 +26,24 @@ import {
   PLAYER_JUMP_SPEED,
   PLAYER_PITCH_LIMIT,
   PLAYER_RADIUS,
+  PLAYER_SPRINT_FIRE_SPEED,
   PLAYER_SPRINT_SPEED,
   PLAYER_WALK_SPEED,
   SPAWN_POS,
   SPAWN_YAW,
   WEAPON_SPAWN_POS,
 } from './constants';
-import { buildCombatDummy, buildGroundWeaponPad, buildM1Carbine, type DummyRig, type M1CarbineRig } from './models';
+import {
+  buildCombatDummy,
+  buildFirstPersonArms,
+  buildGroundWeaponShadow,
+  buildM1Carbine,
+  buildSoldierCharacter,
+  type DummyRig,
+  type FirstPersonArmsRig,
+  type M1CarbineRig,
+  type SoldierCharacterRig,
+} from './models';
 import {
   applyDummyDamage,
   createInitialDummy,
@@ -43,6 +59,7 @@ import type {
   GamePhase,
   HitZone,
   HudSnapshot,
+  PickupPromptProjection,
   PlayerSimState,
   QualityPreset,
 } from './types';
@@ -74,6 +91,7 @@ interface ShellItem {
 
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
+  onPickupPrompt?: (projection: PickupPromptProjection) => void;
 }
 
 export class FpsEngine {
@@ -88,9 +106,12 @@ export class FpsEngine {
   private audio = new ProceduralAudio();
 
   private groundWeapon: M1CarbineRig;
-  private groundPad: THREE.Group;
+  private groundShadow: THREE.Mesh;
   private groundWeaponPos = new THREE.Vector3(WEAPON_SPAWN_POS.x, 0, WEAPON_SPAWN_POS.z);
+  private viewRig: THREE.Group;
   private viewWeapon: M1CarbineRig;
+  private armsRig: FirstPersonArmsRig;
+  private playerBody: SoldierCharacterRig;
   private dummyRig: DummyRig;
   private coverMeshes: THREE.Mesh[] = [];
   private raycastTargets: THREE.Object3D[] = [];
@@ -114,9 +135,11 @@ export class FpsEngine {
   private readonly _quat = new THREE.Quaternion();
   private readonly _euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly _raycaster = new THREE.Raycaster();
-  private readonly _zeroScale = new THREE.Vector3(0, 0, 0);
   private readonly _flashColor = new THREE.Color(0xfff1dc);
   private readonly _baseEmissive = new THREE.Color(0x000000);
+  private readonly _fwdZ = new THREE.Vector3(0, 0, 1);
+  private readonly _leftShoulderCam = new THREE.Vector3(-0.42, -0.58, -0.06);
+  private readonly _rightShoulderCam = new THREE.Vector3(0.46, -0.54, -0.06);
 
   // Simulation state
   private phase: GamePhase = 'title';
@@ -149,6 +172,11 @@ export class FpsEngine {
   private swayY = 0;
   private targetSwayX = 0;
   private targetSwayY = 0;
+  private sprintBlend = 0;
+  private sprintFireTimer = 0;
+  private drawBlend = 0;
+  private reloadStage = 0;
+  private camRoll = 0;
 
   // Input hub
   private keys = new Set<string>();
@@ -250,7 +278,7 @@ export class FpsEngine {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
-    this.camera = new THREE.PerspectiveCamera(M1_CARBINE.hipFovDeg, width / height, 0.05, 190);
+    this.camera = new THREE.PerspectiveCamera(M1_CARBINE.hipFovDeg, width / height, 0.09, 190);
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
@@ -281,23 +309,37 @@ export class FpsEngine {
     // Build proving ground map, range markings, hills, cover walls
     this.buildWorld();
 
-    // Build grounded M1 Carbine on the canvas pad
-    this.groundPad = buildGroundWeaponPad(this.textures);
-    this.groundPad.position.set(this.groundWeaponPos.x, 0, this.groundWeaponPos.z);
-    this.scene.add(this.groundPad);
+    // Build grounded M1 Carbine resting cleanly above grass & lane strip (no box/tarp — soft shadow only)
+    this.groundShadow = buildGroundWeaponShadow(this.textures);
+    this.groundShadow.position.set(this.groundWeaponPos.x, 0.025, this.groundWeaponPos.z);
+    this.scene.add(this.groundShadow);
 
     this.groundWeapon = buildM1Carbine(this.textures, !this.isSoftwareGl);
     this.groundWeapon.root.rotation.set(0, Math.PI * 0.56, Math.PI * 0.5);
-    this.groundWeapon.root.position.set(this.groundWeaponPos.x, 0.068, this.groundWeaponPos.z);
-    this.groundWeapon.root.scale.setScalar(1.22); // slightly heroic readability on the plain ground
+    this.groundWeapon.root.position.set(this.groundWeaponPos.x, 0.056, this.groundWeaponPos.z);
+    this.groundWeapon.root.scale.setScalar(1.22);
     this.scene.add(this.groundWeapon.root);
 
-    // Build first-person M1 Carbine viewmodel attached to camera
+    // Unified first-person rig holding both M1 Carbine and rounded gloved hands/arms
+    this.viewRig = new THREE.Group();
+    this.viewRig.name = 'fp_view_rig';
+    this.camera.add(this.viewRig);
+
     this.viewWeapon = buildM1Carbine(this.textures, false);
     this.viewWeapon.root.visible = false;
-    this.viewWeapon.root.scale.setScalar(0.92);
-    this.viewWeapon.root.position.set(0.21, -0.17, -0.49);
-    this.camera.add(this.viewWeapon.root);
+    this.viewRig.add(this.viewWeapon.root);
+
+    this.armsRig = buildFirstPersonArms();
+    this.armsRig.root.visible = false;
+    this.viewRig.add(this.armsRig.root);
+
+    // Reusable full soldier character (head/arms hidden in FP local view; ready for LAN remote players)
+    this.playerBody = buildSoldierCharacter(this.textures, !this.isSoftwareGl, {
+      showUpperForThirdPerson: false,
+    });
+    this.playerBody.root.position.set(this.player.x, this.player.y, this.player.z);
+    this.playerBody.root.visible = initialPhase !== 'title';
+    this.scene.add(this.playerBody.root);
 
     // Build enemy combat dummy
     this.dummyRig = buildCombatDummy(this.textures, !this.isSoftwareGl);
@@ -329,6 +371,13 @@ export class FpsEngine {
         reserve: this.player.reserve,
         ads: this.player.ads,
         crouching: this.player.crouching,
+        sprinting: this.player.sprinting,
+        reloading: this.player.reloading,
+        reloadProgress: this.player.reloading
+          ? Number((1 - this.player.reloadRemaining / M1_CARBINE.reloadSeconds).toFixed(2))
+          : 0,
+        armsVisible: this.armsRig.root.visible,
+        bodyVisible: this.playerBody.root.visible,
       },
       dummy: {
         hp: this.dummy.hp,
@@ -752,12 +801,22 @@ export class FpsEngine {
     this.muzzleFlashTimer = 0;
     this.hitstopTimer = 0;
     this.shakeTrauma = 0;
+    this.sprintBlend = 0;
+    this.sprintFireTimer = 0;
+    this.drawBlend = 0;
+    this.reloadStage = 0;
+    this.camRoll = 0;
     this.groundWeaponPos.set(WEAPON_SPAWN_POS.x, 0, WEAPON_SPAWN_POS.z);
-    this.groundWeapon.root.position.set(this.groundWeaponPos.x, 0.068, this.groundWeaponPos.z);
+    this.groundWeapon.root.position.set(this.groundWeaponPos.x, 0.056, this.groundWeaponPos.z);
+    this.groundWeapon.root.rotation.set(0, Math.PI * 0.56, Math.PI * 0.5);
     this.groundWeapon.root.visible = true;
-    this.groundPad.position.set(this.groundWeaponPos.x, 0, this.groundWeaponPos.z);
-    this.groundPad.visible = true;
+    this.groundShadow.position.set(this.groundWeaponPos.x, 0.025, this.groundWeaponPos.z);
+    this.groundShadow.rotation.z = 0;
+    this.groundShadow.visible = true;
     this.viewWeapon.root.visible = false;
+    this.viewWeapon.magazine.position.set(0, this.viewWeapon.magRestY, this.viewWeapon.magRestZ);
+    this.viewWeapon.magazine.rotation.x = 0.08;
+    this.viewWeapon.magazine.visible = true;
     this.dummyRig.root.position.set(this.dummy.x, this.dummy.y, this.dummy.z);
     this.dummyRig.pivot.rotation.set(0, 0, 0);
     for (const d of this.decals) d.visible = false;
@@ -838,8 +897,9 @@ export class FpsEngine {
       if (check.canPickup) {
         this.player.hasWeapon = true;
         this.groundWeapon.root.visible = false;
-        this.groundPad.visible = false;
+        this.groundShadow.visible = false;
         this.viewWeapon.root.visible = true;
+        this.drawBlend = 1.0;
         this.audio.playPickup();
         this.emitHud();
       }
@@ -852,22 +912,56 @@ export class FpsEngine {
     this.player.ads = false;
     this.player.reloading = false;
     this.player.reloadRemaining = 0;
+    this.reloadStage = 0;
     this.touchAdsToggled = false;
     this.desktopAdsHeld = false;
     this.viewWeapon.root.visible = false;
+    this.viewWeapon.magazine.position.set(0, this.viewWeapon.magRestY, this.viewWeapon.magRestZ);
+    this.viewWeapon.magazine.rotation.x = 0.08;
+    this.viewWeapon.magazine.visible = true;
 
     const dropX = this.player.x - Math.sin(this.player.yaw) * 1.15;
     const dropZ = this.player.z - Math.cos(this.player.yaw) * 1.15;
     const clamped = resolveHorizontalCollisions(dropX, dropZ, 0.5, COVER_COLLIDERS);
     this.groundWeaponPos.set(clamped.x, 0, clamped.z);
-    this.groundWeapon.root.position.set(clamped.x, 0.068, clamped.z);
+    this.groundWeapon.root.position.set(clamped.x, 0.056, clamped.z);
     this.groundWeapon.root.rotation.set(0, this.player.yaw + Math.PI * 0.5, Math.PI * 0.5);
     this.groundWeapon.root.visible = true;
-    this.groundPad.position.set(clamped.x, 0, clamped.z);
-    this.groundPad.rotation.y = this.player.yaw;
-    this.groundPad.visible = true;
+    this.groundShadow.position.set(clamped.x, 0.025, clamped.z);
+    this.groundShadow.rotation.z = this.player.yaw;
+    this.groundShadow.visible = true;
     this.audio.playPickup();
     this.emitHud();
+  }
+
+  /**
+   * Checks if a tap/click hits the grounded M1 Carbine (or generous touch radius
+   * around it) and picks it up when within range. Returns true if pickup fired.
+   */
+  tryTapPickupAtScreenPoint(clientX: number, clientY: number): boolean {
+    if (this.phase !== 'playing' || this.player.hasWeapon) return false;
+    const check = isWithinPickupRange(
+      this.player.x,
+      this.player.z,
+      this.groundWeaponPos.x,
+      this.groundWeaponPos.z,
+      M1_CARBINE.pickupRadius
+    );
+    if (!check.canPickup) return false;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this._raycaster.setFromCamera(this._v2.set(ndcX, ndcY) as unknown as THREE.Vector2, this.camera);
+    // Generous sphere around grounded rifle so mobile thumbs never miss
+    const sphereCenter = this._v3.set(this.groundWeaponPos.x, 0.14, this.groundWeaponPos.z);
+    const distToRay = this._raycaster.ray.distanceToPoint(sphereCenter);
+    if (distToRay <= 0.72) {
+      this.triggerPickupOrDrop();
+      return true;
+    }
+    return false;
   }
 
   triggerReload(): void {
@@ -876,6 +970,7 @@ export class FpsEngine {
     if (this.player.ammo >= M1_CARBINE.magSize || this.player.reserve <= 0) return;
     this.player.reloading = true;
     this.player.reloadRemaining = M1_CARBINE.reloadSeconds;
+    this.reloadStage = 0;
     this.player.ads = false;
     this.touchAdsToggled = false;
     this.audio.playReloadStart();
@@ -1080,6 +1175,7 @@ export class FpsEngine {
       }
       this.updateVfx(dt);
       this.renderer.render(this.scene, this.camera);
+      this.emitPickupPrompt();
     }
 
     this.hudEmitAccum += dt;
@@ -1100,8 +1196,10 @@ export class FpsEngine {
     this.camera.position.set(camX, camY, camZ);
     this.camera.lookAt(0, 0.72, 1.8);
     this.viewWeapon.root.visible = false;
+    this.armsRig.root.visible = false;
+    this.playerBody.root.visible = false;
     this.groundWeapon.root.visible = true;
-    this.groundPad.visible = true;
+    this.groundShadow.visible = true;
     this.dummyRig.hpBarGroup.lookAt(this.camera.position);
   }
 
@@ -1130,6 +1228,14 @@ export class FpsEngine {
       moveForward /= inputLen;
     }
 
+    if (this.sprintFireTimer > 0) {
+      this.sprintFireTimer = Math.max(0, this.sprintFireTimer - dt);
+    }
+
+    const triggerActive = this.fireHeld || this.touchFireHeld;
+    const sprintFiring =
+      this.player.hasWeapon && (this.sprintFireTimer > 0 || triggerActive) && !this.player.reloading;
+
     const wantSprint =
       (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint) &&
       moveForward > 0.25 &&
@@ -1140,7 +1246,9 @@ export class FpsEngine {
     const maxSpeed = this.player.crouching
       ? PLAYER_CROUCH_SPEED
       : this.player.sprinting
-        ? PLAYER_SPRINT_SPEED
+        ? sprintFiring
+          ? PLAYER_SPRINT_FIRE_SPEED
+          : PLAYER_SPRINT_SPEED
         : PLAYER_WALK_SPEED;
 
     // Local forward (-Z rotated by yaw) and right (+X rotated by yaw)
@@ -1203,15 +1311,27 @@ export class FpsEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // 3. Reload timer
+    // 3. Reload timer + synchronized audio stage triggers
     if (this.player.reloading) {
       this.player.reloadRemaining -= dt;
+      const rPhase = Math.max(0, Math.min(1, 1 - this.player.reloadRemaining / M1_CARBINE.reloadSeconds));
+      if (this.reloadStage < 1 && rPhase >= 0.16) {
+        this.reloadStage = 1;
+        this.audio.playMagOut();
+      } else if (this.reloadStage < 2 && rPhase >= 0.65) {
+        this.reloadStage = 2;
+        this.audio.playMagIn();
+      } else if (this.reloadStage < 3 && rPhase >= 0.74) {
+        this.reloadStage = 3;
+        this.audio.playBoltRack();
+      }
       if (this.player.reloadRemaining <= 0) {
         const reloaded = resolveReload(this.player.ammo, this.player.reserve, M1_CARBINE.magSize);
         this.player.ammo = reloaded.ammo;
         this.player.reserve = reloaded.reserve;
         this.player.reloading = false;
         this.player.reloadRemaining = 0;
+        this.reloadStage = 0;
         this.audio.playReloadComplete();
         this.emitHud();
       }
@@ -1251,15 +1371,24 @@ export class FpsEngine {
       }
     }
 
+    // Smooth sprint carry blend — drops cleanly to 0 while shooting so gun points straight at target!
+    const targetSprint =
+      this.player.sprinting && !sprintFiring && !this.player.reloading && !this.player.ads ? 1 : 0;
+    const sprintBlendSpeed = sprintFiring ? 20 : 10;
+    this.sprintBlend += (targetSprint - this.sprintBlend) * (1 - Math.exp(-sprintBlendSpeed * dt));
+    const sprintPose = evaluateSprintArmPose(this.bobDistance, this.sprintBlend);
+    this.camRoll += (sprintPose.camRoll - this.camRoll) * (1 - Math.exp(-12 * dt));
+
     // 6. Camera placement + decaying trauma shake
     this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
     const shakeAmt = this.shakeTrauma * this.shakeTrauma;
     const shakePitch = Math.sin(this.simTime * 52) * shakeAmt * 0.014;
     const shakeYaw = Math.cos(this.simTime * 43) * shakeAmt * 0.01;
     const bobAmp = this.player.grounded
-      ? Math.min(1, horizSpeed / PLAYER_WALK_SPEED) * (this.player.ads ? 0.008 : 0.032)
+      ? Math.min(1, horizSpeed / PLAYER_WALK_SPEED) *
+        (this.player.ads ? 0.008 : this.player.sprinting ? 0.046 : 0.030)
       : 0;
-    const bobY = Math.sin(this.bobDistance * 3.1) * bobAmp;
+    const bobY = Math.sin(this.bobDistance * 2.96) * bobAmp;
 
     this.camera.position.set(this.player.x, this.player.y + this.player.eyeHeight + bobY, this.player.z);
     this.camera.rotation.set(
@@ -1269,11 +1398,12 @@ export class FpsEngine {
         PLAYER_PITCH_LIMIT
       ),
       this.player.yaw + this.player.recoilYaw + shakeYaw,
-      0
+      this.camRoll
     );
 
-    // 7. Update first-person M1 Carbine pose (ADS, bob, sway, bolt kick, reload tilt)
-    this.updateViewmodel(dt, horizSpeed);
+    // 7. Update first-person body (visible torso/legs/boots beneath camera) + weapon/arms pose
+    this.updatePlayerBody(horizSpeed);
+    this.updateViewmodel(dt, horizSpeed, sprintPose);
 
     // 8. Update dummy state & visuals (stagger, hit flash, KO topple, respawn)
     const dummyRes = stepDummyState(this.dummy, dt);
@@ -1291,17 +1421,37 @@ export class FpsEngine {
     this.dummyRig.hpFill.scale.x = hpRatio;
     this.dummyRig.hpBarGroup.visible = this.dummy.alive;
     this.dummyRig.hpBarGroup.lookAt(this.camera.position);
-
-    // Subtle idle glint rotation on grounded M1 Carbine wait—keep it grounded naturally, no floating spin!
   }
 
-  private updateViewmodel(dt: number, horizSpeed: number): void {
+  private updatePlayerBody(horizSpeed: number): void {
+    const body = this.playerBody;
+    body.root.visible = this.phase !== 'title';
+    body.root.position.set(this.player.x, this.player.y, this.player.z);
+    body.root.rotation.y = this.player.yaw;
+
+    const crouchDrop = this.player.crouching ? 0.34 : 0;
+    body.torsoGroup.position.y = 0.88 - crouchDrop;
+    body.leftLeg.position.y = 0.84 - crouchDrop * 0.6;
+    body.rightLeg.position.y = 0.84 - crouchDrop * 0.6;
+
+    const speedRatio = Math.min(1.4, horizSpeed / PLAYER_WALK_SPEED);
+    const strideAmp = this.player.grounded ? 0.52 * speedRatio : 0.25;
+    const legSwing = Math.sin(this.bobDistance * 1.48) * strideAmp;
+    body.leftLeg.rotation.x = legSwing + (this.player.crouching ? -0.35 : 0);
+    body.rightLeg.rotation.x = -legSwing + (this.player.crouching ? -0.35 : 0);
+    body.shadowDisc.position.y = 0.012 - this.player.y;
+    const shadowScale = Math.max(0.55, 1 - this.player.y * 0.22);
+    body.shadowDisc.scale.setScalar(shadowScale);
+  }
+
+  private updateViewmodel(
+    dt: number,
+    horizSpeed: number,
+    sprintPose: ReturnType<typeof evaluateSprintArmPose>
+  ): void {
     const vm = this.viewWeapon;
-    if (!this.player.hasWeapon) {
-      vm.root.visible = false;
-      return;
-    }
-    vm.root.visible = true;
+    const arms = this.armsRig;
+    arms.root.visible = true;
 
     const k = 1 - Math.exp(-14 * dt);
     this.swayX += (this.targetSwayX - this.swayX) * k;
@@ -1312,6 +1462,53 @@ export class FpsEngine {
     this.boltKick *= Math.exp(-22 * dt);
     this.weaponRecoilZ *= Math.exp(-16 * dt);
     this.weaponRecoilRotX *= Math.exp(-15 * dt);
+    this.drawBlend = Math.max(0, this.drawBlend - dt * 2.8);
+
+    const idleBreathY = Math.sin(this.simTime * 1.85) * 0.0032;
+    const speedRatio = Math.min(1, horizSpeed / PLAYER_WALK_SPEED);
+
+    // Unarmed state: player sees both gloved soldier hands breathing/walking/sprinting
+    if (!this.player.hasWeapon) {
+      vm.root.visible = false;
+      this.viewRig.position.set(0, 0, 0);
+      this.viewRig.rotation.set(0, 0, 0);
+      this.viewRig.scale.setScalar(1);
+
+      const walkSwing = Math.sin(this.bobDistance * 1.48) * 0.032 * speedRatio;
+      const walkBobY = Math.abs(Math.cos(this.bobDistance * 1.48)) * 0.018 * speedRatio;
+
+      arms.leftArm.root.position.set(
+        -0.23 + sprintPose.leftArmSwing.x + this.swayX * 0.5,
+        -0.27 + idleBreathY + walkBobY + sprintPose.leftArmSwing.y + this.swayY * 0.45,
+        -0.38 + walkSwing + sprintPose.leftArmSwing.z
+      );
+      arms.leftArm.root.rotation.set(0, 0, 0);
+      arms.leftArm.handGroup.rotation.set(
+        0.18 + walkSwing * 0.9 + this.sprintBlend * 0.15,
+        -0.28,
+        -0.82
+      );
+
+      arms.rightArm.root.position.set(
+        0.23 + sprintPose.rightArmSwing.x + this.swayX * 0.5,
+        -0.27 - idleBreathY + walkBobY + sprintPose.rightArmSwing.y + this.swayY * 0.45,
+        -0.38 - walkSwing + sprintPose.rightArmSwing.z
+      );
+      arms.rightArm.root.rotation.set(0, 0, 0);
+      arms.rightArm.handGroup.rotation.set(
+        0.18 - walkSwing * 0.9 + this.sprintBlend * 0.15,
+        0.28,
+        0.82
+      );
+
+      this.aimSleeveAtShoulder(arms.leftArm, this._leftShoulderCam);
+      this.aimSleeveAtShoulder(arms.rightArm, this._rightShoulderCam);
+      return;
+    }
+
+    // Armed state: M1 Carbine + hands locked cleanly on pistol wrist & walnut forend
+    vm.root.visible = true;
+    this.viewRig.scale.setScalar(0.92);
 
     if (this.muzzleFlashTimer > 0) {
       this.muzzleFlashTimer = Math.max(0, this.muzzleFlashTimer - dt);
@@ -1321,22 +1518,27 @@ export class FpsEngine {
     }
 
     const ads = this.player.adsBlend;
-    const speedRatio = Math.min(1, horizSpeed / PLAYER_WALK_SPEED);
-    const bobFactor = (1 - ads * 0.85) * speedRatio;
-    const bobX = Math.cos(this.bobDistance * 1.55) * 0.012 * bobFactor;
-    const bobY = Math.abs(Math.sin(this.bobDistance * 1.55)) * 0.012 * bobFactor;
+    const bobFactor = (1 - ads * 0.85) * speedRatio * (1 - this.sprintBlend * 0.65);
+    const bobX = Math.cos(this.bobDistance * 1.48) * 0.011 * bobFactor;
+    const bobY = Math.abs(Math.sin(this.bobDistance * 1.48)) * 0.011 * bobFactor;
 
     const reloadPhase = this.player.reloading
       ? 1 - this.player.reloadRemaining / M1_CARBINE.reloadSeconds
       : 0;
-    const reloadDip = this.player.reloading ? Math.sin(reloadPhase * Math.PI) : 0;
-    const magDrop =
-      this.player.reloading && reloadPhase > 0.16 && reloadPhase < 0.72
-        ? Math.sin(((reloadPhase - 0.16) / 0.56) * Math.PI) * 0.18
-        : 0;
-    vm.magazine.position.y = -0.068 - magDrop;
+    const rp = this.player.reloading ? evaluateReloadPose(reloadPhase) : null;
 
-    const sprintTilt = this.player.sprinting && !this.player.reloading ? 1 : 0;
+    // Magazine animation (drops cleanly, hides briefly for swap, seats upward)
+    if (rp) {
+      vm.magazine.visible = rp.magVisible;
+      vm.magazine.position.set(rp.magPos.x, vm.magRestY + rp.magPos.y, vm.magRestZ + rp.magPos.z);
+      vm.magazine.rotation.x = 0.08 + rp.magRotX;
+    } else {
+      vm.magazine.visible = true;
+      vm.magazine.position.set(0, vm.magRestY, vm.magRestZ);
+      vm.magazine.rotation.x = 0.08;
+    }
+
+    const drawEased = this.drawBlend * this.drawBlend;
     const hipX = 0.21;
     const hipY = -0.17;
     const hipZ = -0.49;
@@ -1344,23 +1546,145 @@ export class FpsEngine {
     const adsY = vm.adsOffset.y * 0.92;
     const adsZ = vm.adsOffset.z * 0.92;
 
-    vm.root.position.set(
-      THREE.MathUtils.lerp(hipX, adsX, ads) + bobX + this.swayX * (1 - ads * 0.7) - sprintTilt * 0.05,
-      THREE.MathUtils.lerp(hipY, adsY, ads) - bobY + this.swayY * (1 - ads * 0.7) - reloadDip * 0.075 - sprintTilt * 0.03,
-      THREE.MathUtils.lerp(hipZ, adsZ, ads) + this.weaponRecoilZ
+    this.viewRig.position.set(
+      THREE.MathUtils.lerp(hipX, adsX, ads) +
+        bobX +
+        this.swayX * (1 - ads * 0.72) +
+        sprintPose.weaponPos.x +
+        (rp ? rp.weaponPos.x : 0),
+      THREE.MathUtils.lerp(hipY, adsY, ads) -
+        bobY +
+        idleBreathY * (1 - ads * 0.8) +
+        this.swayY * (1 - ads * 0.72) +
+        sprintPose.weaponPos.y +
+        (rp ? rp.weaponPos.y : 0) -
+        drawEased * 0.24,
+      THREE.MathUtils.lerp(hipZ, adsZ, ads) +
+        this.weaponRecoilZ +
+        sprintPose.weaponPos.z +
+        (rp ? rp.weaponPos.z : 0)
     );
 
-    vm.root.rotation.set(
-      this.weaponRecoilRotX + reloadDip * 0.36 - sprintTilt * 0.18,
-      sprintTilt * 0.42 + this.swayX * 0.6,
-      reloadDip * 0.28 + sprintTilt * 0.22
+    this.viewRig.rotation.set(
+      this.weaponRecoilRotX +
+        sprintPose.weaponRot.x +
+        (rp ? rp.weaponRot.x : 0) -
+        drawEased * 0.55,
+      sprintPose.weaponRot.y + this.swayX * 0.65 + (rp ? rp.weaponRot.y : 0),
+      sprintPose.weaponRot.z + (rp ? rp.weaponRot.z : 0) - drawEased * 0.25
     );
 
-    vm.boltGroup.position.z = this.boltKick * 0.095;
+    // Bolt operating handle reacts to BOTH firing cycle and manual reload rack
+    const totalBolt = Math.min(1, Math.max(this.boltKick, rp ? rp.boltPull : 0));
+    vm.boltGroup.position.z = totalBolt * 0.092;
+
+    // Right firing hand wraps firmly around wrist stock, sleeve anchored smoothly to right shoulder
+    arms.rightArm.root.position.set(
+      0.018 + (rp ? rp.rightHandOffset.x : 0),
+      -0.036 + (rp ? rp.rightHandOffset.y : 0),
+      0.096 + (rp ? rp.rightHandOffset.z : 0)
+    );
+    arms.rightArm.root.rotation.set(0, 0, 0);
+    arms.rightArm.handGroup.rotation.set(0.08, 0.14, -0.35);
+
+    // Left support hand cradles underneath the walnut forend, sleeve anchored smoothly to left shoulder
+    arms.leftArm.root.position.set(
+      -0.008 + (rp ? rp.leftHandOffset.x : 0),
+      -0.044 + (rp ? rp.leftHandOffset.y : 0),
+      -0.168 + (rp ? rp.leftHandOffset.z : 0)
+    );
+    arms.leftArm.root.rotation.set(0, 0, 0);
+    arms.leftArm.handGroup.rotation.set(
+      0.10 + (rp ? rp.leftHandRot.x * 0.5 : 0),
+      -0.22 + (rp ? rp.leftHandRot.y * 0.5 : 0),
+      0.24 + (rp ? rp.leftHandRot.z * 0.5 : 0)
+    );
+
+    this.aimSleeveAtShoulder(arms.leftArm, this._leftShoulderCam);
+    this.aimSleeveAtShoulder(arms.rightArm, this._rightShoulderCam);
+  }
+
+  private aimSleeveAtShoulder(arm: FirstPersonArmsRig['leftArm'], shoulderCam: THREE.Vector3): void {
+    // Convert camera-space shoulder socket into viewRig local space (zero GC)
+    const invScale = 1 / Math.max(0.001, this.viewRig.scale.x);
+    this._quat.copy(this.viewRig.quaternion).invert();
+    this._v1
+      .copy(shoulderCam)
+      .sub(this.viewRig.position)
+      .applyQuaternion(this._quat)
+      .multiplyScalar(invScale);
+    // Direction from wrist joint (arm.root.position) straight toward shoulder socket
+    this._v2.copy(this._v1).sub(arm.root.position);
+    if (this._v2.lengthSq() > 1e-6) {
+      this._v2.normalize();
+      arm.sleevePivot.quaternion.setFromUnitVectors(this._fwdZ, this._v2);
+    }
+  }
+
+  private emitPickupPrompt(): void {
+    const cb = this.callbacks.onPickupPrompt;
+    if (!cb) return;
+    if (this.phase !== 'playing' || this.player.hasWeapon) {
+      cb({
+        visible: false,
+        x: 0,
+        y: 0,
+        opacity: 0,
+        canPickup: false,
+        distance: 99,
+        label: M1_CARBINE.name,
+      });
+      return;
+    }
+
+    const pickup = isWithinPickupRange(
+      this.player.x,
+      this.player.z,
+      this.groundWeaponPos.x,
+      this.groundWeaponPos.z,
+      M1_CARBINE.pickupRadius
+    );
+    const opacity = computePickupPromptAlpha(pickup.distance, 9.5, 2.8);
+    if (opacity <= 0.01) {
+      cb({
+        visible: false,
+        x: 0,
+        y: 0,
+        opacity: 0,
+        canPickup: false,
+        distance: pickup.distance,
+        label: M1_CARBINE.name,
+      });
+      return;
+    }
+
+    this._v1.set(this.groundWeaponPos.x, 0.22, this.groundWeaponPos.z);
+    this._v1.project(this.camera);
+    const inFront = this._v1.z >= -1 && this._v1.z <= 1;
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    const px = (this._v1.x * 0.5 + 0.5) * w;
+    const py = (-this._v1.y * 0.5 + 0.5) * h;
+    const onScreen = inFront && px >= -100 && px <= w + 100 && py >= -40 && py <= h + 40;
+
+    cb({
+      visible: onScreen,
+      x: px,
+      y: py,
+      opacity: onScreen ? opacity : 0,
+      canPickup: pickup.canPickup,
+      distance: pickup.distance,
+      label: M1_CARBINE.name,
+    });
   }
 
   private fireShot(speedRatio: number): void {
     this.shotsFired += 1;
+    // Keep rifle aimed forward briefly after each shot while sprinting
+    if (this.player.sprinting) {
+      this.sprintFireTimer = 0.42;
+      this.sprintBlend = 0;
+    }
     const spreadRad = computeSpreadRad(
       M1_CARBINE,
       this.player.adsBlend,
@@ -1590,7 +1914,7 @@ export class FpsEngine {
       this.player.spreadBonus
     );
     const spreadPx = Math.round(
-      Math.max(4, Math.min(34, spreadRad * 620 + (this.player.hasWeapon ? 3 : 0)))
+      Math.max(6, Math.min(54, spreadRad * 480 + (this.player.hasWeapon ? 4 : 0)))
     );
 
     this.callbacks.onHudUpdate({

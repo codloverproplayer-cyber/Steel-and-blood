@@ -56,6 +56,7 @@ const INITIAL_HUD: HudSnapshot = {
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<FpsEngine | null>(null);
+  const pickupPromptRef = useRef<HTMLButtonElement | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
 
   useEffect(() => {
@@ -68,6 +69,21 @@ export default function App() {
       {
         onHudUpdate: (snapshot) => {
           setHud(snapshot);
+        },
+        onPickupPrompt: (proj) => {
+          const el = pickupPromptRef.current;
+          if (!el) return;
+          if (!proj.visible || proj.opacity <= 0.01) {
+            el.style.visibility = 'hidden';
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            return;
+          }
+          const scale = 0.88 + proj.opacity * 0.12;
+          el.style.visibility = 'visible';
+          el.style.opacity = proj.opacity.toFixed(3);
+          el.style.pointerEvents = proj.canPickup ? 'auto' : 'none';
+          el.style.transform = `translate3d(${proj.x.toFixed(1)}px, ${proj.y.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
         },
       },
       autostart ? 'playing' : 'title'
@@ -93,6 +109,7 @@ export default function App() {
         <>
           <PlayingHud
             hud={hud}
+            pickupPromptRef={pickupPromptRef}
             onToggleMute={() => engineRef.current?.toggleMute()}
             onTogglePause={() => engineRef.current?.togglePause()}
             onPickup={() => engineRef.current?.triggerPickupOrDrop()}
@@ -102,6 +119,7 @@ export default function App() {
               hud={hud}
               onMove={(nx, ny, sprint) => engineRef.current?.setTouchMove(nx, ny, sprint)}
               onLookDelta={(dx, dy) => engineRef.current?.addTouchLookDelta(dx, dy)}
+              onTapWorld={(cx, cy) => engineRef.current?.tryTapPickupAtScreenPoint(cx, cy)}
               onFire={(active) => engineRef.current?.setTouchFire(active)}
               onToggleAds={() => engineRef.current?.toggleTouchAds()}
               onJump={() => engineRef.current?.triggerJump()}

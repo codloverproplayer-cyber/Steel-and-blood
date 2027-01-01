@@ -1,9 +1,10 @@
-import { Pause, Volume2, VolumeX } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Pause, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import { type RefObject, useEffect, useState } from 'react';
 import type { HudSnapshot } from '../game/types';
 
 interface PlayingHudProps {
   hud: HudSnapshot;
+  pickupPromptRef: RefObject<HTMLButtonElement | null>;
   onToggleMute: () => void;
   onTogglePause: () => void;
   onPickup: () => void;
@@ -11,6 +12,7 @@ interface PlayingHudProps {
 
 export function PlayingHud({
   hud,
+  pickupPromptRef,
   onToggleMute,
   onTogglePause,
   onPickup,
@@ -64,6 +66,36 @@ export function PlayingHud({
           marginRight: 'env(safe-area-inset-right)',
         }}
       >
+        {hud.isTouchActive && (
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              void (async () => {
+                try {
+                  if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+                    await document.documentElement.requestFullscreen();
+                  }
+                  const ori = screen.orientation as unknown as {
+                    lock?: (mode: string) => Promise<void>;
+                  };
+                  if (ori?.lock) {
+                    await ori.lock('landscape');
+                  }
+                } catch {
+                  // Ignore browsers/iframes that disallow orientation lock
+                }
+              })();
+            }}
+            className="pointer-events-auto w-9 h-9 rounded-sm flex items-center justify-center text-[#f4f6ef] hover:bg-white/20 cursor-pointer"
+            style={{ backgroundColor: 'rgba(18, 22, 16, 0.62)' }}
+            aria-label="Lock landscape mode"
+            title="Landscape mode"
+          >
+            <Smartphone className="w-4 h-4 rotate-90" />
+          </button>
+        )}
         <button
           type="button"
           tabIndex={-1}
@@ -98,7 +130,7 @@ export function PlayingHud({
         style={{ transform: 'translate(-50%, -50%)' }}
       >
         {!hud.ads && (
-          <svg width="88" height="88" viewBox="-44 -44 88 88" className="overflow-visible">
+          <svg width="144" height="144" viewBox="-72 -72 144 144" className="overflow-visible">
             <circle cx="0" cy="0" r={hud.hasWeapon ? 2.6 : 3.0} fill="rgba(16, 20, 14, 0.72)" />
             <circle cx="0" cy="0" r={hud.hasWeapon ? 1.8 : 2.1} fill={lineColor} />
             {hud.hasWeapon && (
@@ -144,32 +176,37 @@ export function PlayingHud({
         )}
       </div>
 
-      {/* Contextual weapon pickup prompt (centered slightly below horizon) */}
-      {hud.canPickup && !hud.hasWeapon && !hud.isTouchActive && (
-        <div
-          className="fixed left-1/2 top-[62%] pointer-events-auto"
-          style={{ transform: 'translateX(-50%)' }}
-        >
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onPickup();
-            }}
-            className="flex items-center gap-2.5 px-4 py-2 rounded-sm text-sm font-semibold text-[#f4f6ef] cursor-pointer"
-            style={{
-              backgroundColor: 'rgba(18, 22, 16, 0.78)',
-              border: '1px solid rgba(217, 178, 90, 0.7)',
-            }}
-          >
-            <span className="hud-num px-1.5 py-0.5 text-xs bg-[#d9b25a] text-[#171b14] rounded-sm font-semibold">
-              E
-            </span>
-            <span>Pick up {hud.pickupLabel}</span>
-          </button>
-        </div>
-      )}
+      {/* World-anchored diegetic pickup prompt riding directly over the grounded rifle (fades in on approach) */}
+      <button
+        ref={pickupPromptRef}
+        type="button"
+        tabIndex={-1}
+        data-testid="gun-pickup-prompt"
+        onClick={(e) => {
+          e.currentTarget.blur();
+          onPickup();
+        }}
+        className="fixed left-0 top-0 flex items-center gap-1.5 whitespace-nowrap px-1 py-0.5 text-[#f4f6ef] cursor-pointer will-change-transform hud-text-shadow"
+        style={{
+          opacity: 0,
+          visibility: 'hidden',
+          pointerEvents: 'none',
+          transform: 'translate3d(-999px, -999px, 0) translate(-50%, -100%)',
+        }}
+      >
+        {hud.canPickup && !hud.isTouchActive && (
+          <span className="hud-num px-1.5 py-0.5 text-[11px] leading-none bg-[#d9b25a] text-[#171b14] rounded-xs font-semibold shadow-sm">
+            E
+          </span>
+        )}
+        <span className="display-font text-base sm:text-lg font-bold tracking-[0.08em] uppercase">
+          {hud.canPickup
+            ? hud.isTouchActive
+              ? `Tap · ${hud.pickupLabel}`
+              : hud.pickupLabel
+            : hud.pickupLabel}
+        </span>
+      </button>
 
       {/* Brief subtle click-to-aim cue when pointer unlocked on desktop */}
       {!hud.isTouchActive && !hud.pointerLocked && hud.phase === 'playing' && (
@@ -213,8 +250,10 @@ export function PlayingHud({
       {/* Bottom-Right weapon & ammo readout (shifts cleanly under utility buttons on touch devices) */}
       <div
         className={`absolute ${
-          hud.isTouchActive ? 'top-16 right-4' : 'bottom-5 right-6'
-        } text-right px-3.5 py-2 rounded-sm`}
+          hud.isTouchActive
+            ? 'top-16 right-4 [@media(max-height:520px)]:top-4 [@media(max-height:520px)]:right-[10.25rem]'
+            : 'bottom-5 right-6'
+        } text-right px-3.5 py-2 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 rounded-sm`}
         style={{ backgroundColor: 'rgba(18, 22, 16, 0.58)' }}
       >
         <div className="display-font text-base sm:text-lg font-bold tracking-[0.08em] uppercase text-[#eef1e8] leading-tight">

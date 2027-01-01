@@ -6,6 +6,7 @@ export const PLAYER_EYE_STAND = 1.66;
 export const PLAYER_EYE_CROUCH = 1.08;
 export const PLAYER_WALK_SPEED = 5.4;
 export const PLAYER_SPRINT_SPEED = 8.4;
+export const PLAYER_SPRINT_FIRE_SPEED = 5.9;
 export const PLAYER_CROUCH_SPEED = 3.1;
 export const PLAYER_JUMP_SPEED = 6.6;
 export const PLAYER_GRAVITY = 19.5;
@@ -35,13 +36,13 @@ export const M1_CARBINE: WeaponSpec = {
   falloffStartMeters: 25,
   falloffEndMeters: 65,
   minFalloffFactor: 0.65,
-  hipSpreadRad: 0.011,
-  adsSpreadRad: 0.0012,
-  moveSpreadPenalty: 0.014,
-  shotSpreadGrowth: 0.0045,
-  maxSpreadBonus: 0.028,
-  recoilPitchRad: 0.024,
-  recoilYawRad: 0.007,
+  hipSpreadRad: 0.048,
+  adsSpreadRad: 0.0018,
+  moveSpreadPenalty: 0.042,
+  shotSpreadGrowth: 0.016,
+  maxSpreadBonus: 0.085,
+  recoilPitchRad: 0.026,
+  recoilYawRad: 0.009,
   hipFovDeg: 74,
   adsFovDeg: 48,
   pickupRadius: 2.9,

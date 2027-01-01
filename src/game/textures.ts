@@ -122,7 +122,10 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   walnut.colorSpace = THREE.SRGBColorSpace;
   walnut.wrapS = THREE.RepeatWrapping;
   walnut.wrapT = THREE.RepeatWrapping;
-  walnut.anisotropy = Math.min(4, aniso);
+  walnut.generateMipmaps = true;
+  walnut.minFilter = THREE.LinearMipmapLinearFilter;
+  walnut.magFilter = THREE.LinearFilter;
+  walnut.anisotropy = Math.min(8, aniso);
 
   // 4. Tactical dummy torso silhouette bullseye plate
   const [tCanvas, tCtx] = makeCanvas(256, 256);
