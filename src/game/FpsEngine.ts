@@ -17,7 +17,10 @@ import {
 import {
   COVER_COLLIDERS,
   DEFAULT_WEAPON_ID,
+  getQualityRenderProfile,
   M1_GARAND,
+  MAX_RAIN_DROPS,
+  MAX_RAIN_SPLASHES,
   PLAYER_ACCEL_AIR,
   PLAYER_ACCEL_GROUND,
   PLAYER_CROUCH_SPEED,
@@ -145,6 +148,16 @@ export class FpsEngine {
     maxScale: number;
   }> = [];
   private dustPoints: THREE.Points | null = null;
+  // Pre-allocated light rain & optional ground splash pools (1 draw call each, zero GC)
+  private rainDropsPos = new Float32Array(MAX_RAIN_DROPS * 3);
+  private rainDropSpeed = new Float32Array(MAX_RAIN_DROPS);
+  private rainGeo: THREE.BufferGeometry | null = null;
+  private rainPosAttr: THREE.BufferAttribute | null = null;
+  private rainLines: THREE.LineSegments | null = null;
+  private rainActiveCount = 95;
+  private splashInstanced: THREE.InstancedMesh | null = null;
+  private splashActiveCount = 0;
+  private splashState: Array<{ x: number; z: number; age: number; life: number }> = [];
 
   // Reusable scratch math objects (zero GC in loop)
   private readonly _v1 = new THREE.Vector3();
@@ -285,7 +298,7 @@ export class FpsEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.applyQualitySettings(this.quality, false);
 
@@ -297,17 +310,17 @@ export class FpsEngine {
     canvas.setAttribute('aria-label', 'Fieldline 3D proving ground');
     this.container.appendChild(canvas);
 
-    // Scene & crisp late-afternoon battlefield atmosphere (fog matched closely to sky horizon band)
+    // Moody light-rain battlefield atmosphere (horizon mist matches overcast sky dome horizon)
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xb8a88e);
-    this.scene.fog = new THREE.Fog(0xc4b59b, 40, 152);
+    this.scene.background = new THREE.Color(0x9ca6ad);
+    this.scene.fog = new THREE.Fog(0xa3adb3, 34, 142);
 
     // Only build lightweight studio PMREM environment on non-low-end hardware (0ms startup + 0 lookup cost on Intel HD 600)
     if (!this.isLowEndGpu) {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
       this.scene.environment = this.envRT.texture;
-      this.scene.environmentIntensity = 0.42;
+      this.scene.environmentIntensity = 0.44;
       pmrem.dispose();
     }
 
@@ -318,13 +331,14 @@ export class FpsEngine {
     this.camera.rotation.order = 'YXZ';
     this.scene.add(this.camera);
 
-    // Crisp lightweight 3-point outdoor lighting (cool sky fill + warm golden sun + soft opposite sky rim)
-    const hemi = new THREE.HemisphereLight(0xd9e6f0, 0x7c6f52, 1.18);
+    // Crisp 3-point storm-break lighting (cool slate rain fill + warm low sun break + cool sky rim)
+    const hemi = new THREE.HemisphereLight(0xc2d5e6, 0x4b4e3e, 1.08);
     hemi.position.set(0, 40, 0);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe0b2, 1.85);
-    this.sunLight.position.set(32, 26, 16);
+    this.sunLight = new THREE.DirectionalLight(0xffdfba, 1.72);
+    this.sunLight.position.set(32, 24, 10);
+    this.sunLight.target.position.set(0, 0, -8);
     this.sunLight.castShadow = !this.isLowEndGpu;
     this.sunLight.shadow.mapSize.set(512, 512);
     this.sunLight.shadow.camera.near = 2;
@@ -339,8 +353,8 @@ export class FpsEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Shadowless cool back-left rim light for crisp 3D separation on steel, concrete, hands & sandbags
-    const rimLight = new THREE.DirectionalLight(0xb8cbe0, 0.48);
+    // Shadowless cool back-left sky rim light for crisp 3D separation on wet steel, gloves & sandbags
+    const rimLight = new THREE.DirectionalLight(0x94b8db, 0.58);
     rimLight.position.set(-28, 18, -22);
     rimLight.castShadow = false;
     this.scene.add(rimLight);
@@ -483,6 +497,7 @@ export class FpsEngine {
       this.camera.position.set(this.player.x, this.player.y + this.player.eyeHeight, this.player.z);
       this.camera.rotation.set(this.player.pitch, this.player.yaw, 0);
     }
+    this.updateRain(0.016);
     this.renderer.render(this.scene, this.camera);
 
     this.lastNow = performance.now();
@@ -554,11 +569,11 @@ export class FpsEngine {
     this.scene.add(ground);
     this.coverMeshes.push(ground);
 
-    // 2. Soft feathered worn-dirt footpath lifted safely above ground with polygonOffset & depthWrite:false
+    // 2. Soft feathered damp mud footpath lifted safely above ground with polygonOffset & depthWrite:false
     const laneMat = new THREE.MeshBasicMaterial({
       map: this.textures.lanePath,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.78,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -4,
@@ -571,11 +586,51 @@ export class FpsEngine {
     freezeStatic(lane);
     this.scene.add(lane);
 
+    // Subtle damp rain puddles reflecting overcast sky (feathered shoreline, 1 instanced draw call)
+    const puddleGeo = new THREE.PlaneGeometry(2.2, 2.2);
+    puddleGeo.rotateX(-Math.PI / 2);
+    const puddleMat = new THREE.MeshPhongMaterial({
+      color: 0xffffff,
+      map: this.textures.puddle,
+      specular: 0xd6e6f2,
+      shininess: 108,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -5,
+      polygonOffsetUnits: -5,
+    });
+    const puddleSpecs: Array<[number, number, number, number, number]> = [
+      [-2.1, 4.9, 1.35, 0.85, 0.4],
+      [2.2, 1.4, 1.55, 0.92, -0.3],
+      [-3.1, -5.4, 1.45, 0.95, 0.6],
+      [2.6, -9.1, 1.25, 0.78, -0.5],
+      [-6.5, -1.2, 1.65, 1.05, 0.2],
+      [6.4, -10.2, 1.5, 0.88, -0.25],
+      [-1.5, -16.4, 1.75, 1.02, 0.35],
+      [3.2, -20.1, 1.35, 0.82, -0.4],
+    ];
+    const puddles = new THREE.InstancedMesh(puddleGeo, puddleMat, puddleSpecs.length);
+    for (let i = 0; i < puddleSpecs.length; i++) {
+      const [px, pz, sx, sz, rot] = puddleSpecs[i];
+      this._v1.set(px, 0.072, pz);
+      this._euler.set(0, rot, 0);
+      this._quat.setFromEuler(this._euler);
+      this._v2.set(sx, 1, sz);
+      this._mat4.compose(this._v1, this._quat, this._v2);
+      puddles.setMatrixAt(i, this._mat4);
+    }
+    puddles.instanceMatrix.needsUpdate = true;
+    puddles.renderOrder = 2;
+    freezeStatic(puddles);
+    this.scene.add(puddles);
+
     // Wider weathered range markers at 10m / 20m / 30m (prevents sub-pixel aliasing/flicker on phones)
     const tickMat = new THREE.MeshBasicMaterial({
-      color: 0xddd2b6,
+      color: 0xc9cfc4,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.19,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -6,
@@ -585,7 +640,7 @@ export class FpsEngine {
       const strip = new THREE.Mesh(new THREE.PlaneGeometry(16, 0.28), tickMat);
       strip.rotation.x = -Math.PI / 2;
       strip.position.set(0, 0.085, zMark);
-      strip.renderOrder = 2;
+      strip.renderOrder = 3;
       freezeStatic(strip);
       this.scene.add(strip);
     }
@@ -775,8 +830,8 @@ export class FpsEngine {
       };
     });
 
-    // 7. Subtle drifting warm war dust / ash motes near the player (1 draw call)
-    const dustCount = 48;
+    // 7. Subtle drifting mist/ash motes near the player (1 draw call)
+    const dustCount = 42;
     const dustPos = new Float32Array(dustCount * 3);
     for (let i = 0; i < dustCount; i++) {
       dustPos[i * 3] = (Math.random() - 0.5) * 44;
@@ -786,16 +841,146 @@ export class FpsEngine {
     const dustGeo = new THREE.BufferGeometry();
     dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
     const dustMat = new THREE.PointsMaterial({
-      color: 0xd9bf96,
+      color: 0xc2d0d8,
       map: this.textures.dustDot,
-      size: 0.14,
+      size: 0.13,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.42,
       depthWrite: false,
       alphaTest: 0.04,
     });
     this.dustPoints = new THREE.Points(dustGeo, dustMat);
     this.scene.add(this.dustPoints);
+
+    // 8. Lightweight frozen instanced range detail (+4 static draw calls total, zero runtime CPU cost):
+    //    timber range stakes, WWII supply crates tucked against cover walls, field rocks & grass tufts.
+    const postGeo = new THREE.CylinderGeometry(0.065, 0.085, 1.38, 6);
+    const woodMat = new THREE.MeshLambertMaterial({
+      color: 0xd0c6b2,
+      map: this.textures.woodCrate,
+    });
+    const postPositions: Array<[number, number, number]> = [];
+    for (const zPost of [11, 2, -7, -16, -25, -32]) {
+      postPositions.push([-14.8, zPost, 0.04 * Math.sin(zPost)]);
+      postPositions.push([14.8, zPost, -0.04 * Math.cos(zPost)]);
+    }
+    const posts = new THREE.InstancedMesh(postGeo, woodMat, postPositions.length);
+    for (let i = 0; i < postPositions.length; i++) {
+      const [px, pz, tilt] = postPositions[i];
+      this._v1.set(px, 0.67, pz);
+      this._euler.set(tilt, i * 0.7, tilt * 0.8);
+      this._quat.setFromEuler(this._euler);
+      this._v2.set(1, 0.94 + (i % 3) * 0.06, 1);
+      this._mat4.compose(this._v1, this._quat, this._v2);
+      posts.setMatrixAt(i, this._mat4);
+    }
+    posts.instanceMatrix.needsUpdate = true;
+    posts.castShadow = !this.isLowEndGpu;
+    posts.receiveShadow = true;
+    freezeStatic(posts);
+    this.scene.add(posts);
+
+    // Supply crates nested flush behind/beside cover walls (never intruding on central firing lane)
+    const crateGeo = new THREE.BoxGeometry(0.96, 0.56, 0.62);
+    const crateSpecs: Array<[number, number, number, number, number]> = [
+      [-8.5, 0.28, -2.76, 0.14, 1.0],
+      [-9.55, 0.28, -2.74, -0.08, 0.95],
+      [-9.0, 0.82, -2.75, 0.22, 0.86],
+      [8.5, 0.28, -10.04, -0.16, 1.0],
+      [-15.95, 0.28, -11.4, 0.08, 1.04],
+    ];
+    const crates = new THREE.InstancedMesh(crateGeo, woodMat, crateSpecs.length);
+    for (let i = 0; i < crateSpecs.length; i++) {
+      const [cx, cy, cz, yaw, sc] = crateSpecs[i];
+      this._v1.set(cx, cy, cz);
+      this._euler.set(0, yaw, 0);
+      this._quat.setFromEuler(this._euler);
+      this._v2.set(sc, sc, sc);
+      this._mat4.compose(this._v1, this._quat, this._v2);
+      crates.setMatrixAt(i, this._mat4);
+    }
+    crates.instanceMatrix.needsUpdate = true;
+    crates.castShadow = !this.isLowEndGpu;
+    crates.receiveShadow = true;
+    freezeStatic(crates);
+    this.scene.add(crates);
+
+    // Low-poly field rocks tucked along cover bases & outer range border (1 draw call)
+    const rockGeo = new THREE.DodecahedronGeometry(0.24, 0);
+    const rockMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const rockCoords: Array<[number, number, number]> = [
+      [-13.4, -2.1, 1.25], [-7.1, -1.6, 0.85], [7.0, -10.6, 0.9], [13.2, -10.9, 1.3],
+      [-16.2, -7.8, 1.1], [-18.2, -14.8, 1.4], [-14.6, 10.6, 1.0], [14.5, 11.4, 1.15],
+      [-14.9, 1.5, 0.9], [14.9, 2.4, 1.05], [-15.1, -6.5, 1.2], [15.1, -7.3, 0.95],
+      [-14.5, -16.4, 1.35], [14.7, -15.8, 1.1], [-22.5, -33.2, 1.6], [-18.2, -33.5, 1.2],
+      [-11.0, -33.6, 1.1], [10.4, -33.4, 1.35], [17.8, -33.5, 1.5], [22.2, -33.1, 1.45],
+      [-5.6, 8.8, 0.85], [5.8, 6.4, 0.92],
+    ];
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCoords.length);
+    const rockColor = new THREE.Color();
+    for (let i = 0; i < rockCoords.length; i++) {
+      const [rx, rz, sc] = rockCoords[i];
+      this._v1.set(rx, 0.08 * sc, rz);
+      this._euler.set(i * 0.4, i * 1.1, i * 0.3);
+      this._quat.setFromEuler(this._euler);
+      this._v2.set(sc * 1.2, sc * 0.65, sc);
+      this._mat4.compose(this._v1, this._quat, this._v2);
+      rocks.setMatrixAt(i, this._mat4);
+      rockColor.setHSL(0.14, 0.08, 0.22 + (i % 4) * 0.035);
+      rocks.setColorAt(i, rockColor);
+    }
+    rocks.instanceMatrix.needsUpdate = true;
+    if (rocks.instanceColor) rocks.instanceColor.needsUpdate = true;
+    rocks.receiveShadow = true;
+    freezeStatic(rocks);
+    this.scene.add(rocks);
+
+    // Alpha-cutout meadow grass tufts (cross-card geometry, alphaTest=0.45 -> ZERO transparent overdraw!)
+    const tuftPos = new Float32Array([
+      -0.24, 0.0, 0,  0.24, 0.0, 0,  0.24, 0.38, 0,  -0.24, 0.38, 0,
+       0, 0.0, -0.24, 0, 0.0, 0.24,  0, 0.38, 0.24,  0, 0.38, -0.24,
+    ]);
+    const tuftUvs = new Float32Array([
+      0, 0, 1, 0, 1, 1, 0, 1,
+      0, 0, 1, 0, 1, 1, 0, 1,
+    ]);
+    const tuftGeo = new THREE.BufferGeometry();
+    tuftGeo.setAttribute('position', new THREE.BufferAttribute(tuftPos, 3));
+    tuftGeo.setAttribute('uv', new THREE.BufferAttribute(tuftUvs, 2));
+    tuftGeo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    tuftGeo.computeVertexNormals();
+    const tuftMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      map: this.textures.grassTuft,
+      alphaTest: 0.45,
+      side: THREE.DoubleSide,
+    });
+    const tuftSpecs: Array<[number, number, number]> = [
+      [-4.2, 9.2, 1.0], [4.4, 8.6, 1.1], [-5.4, 5.2, 0.95], [5.1, 4.1, 1.05],
+      [-4.8, 0.4, 1.15], [4.6, -0.8, 0.95], [-6.8, -2.5, 1.2], [-12.9, -1.6, 1.1],
+      [-10.2, -3.1, 1.0], [7.1, -11.4, 1.15], [12.9, -10.3, 1.05], [9.8, -9.8, 1.0],
+      [-15.7, -8.8, 1.2], [-16.1, -14.2, 1.1], [-5.5, -6.4, 1.0], [5.3, -6.8, 1.1],
+      [-6.2, -13.8, 1.15], [6.1, -14.5, 1.0], [-4.9, -20.5, 1.2], [5.2, -21.2, 1.05],
+      [-8.8, -26.5, 1.25], [8.6, -26.8, 1.15], [-14.4, 10.8, 1.2], [14.4, 10.9, 1.1],
+      [-14.5, 1.8, 1.15], [14.5, 2.0, 1.05], [-14.4, -7.2, 1.2], [14.4, -7.1, 1.15],
+      [-14.5, -16.2, 1.1], [14.5, -16.0, 1.2], [-14.4, -24.8, 1.25], [14.4, -25.1, 1.1],
+      [-19.5, -33.0, 1.2], [-12.2, -33.2, 1.1], [11.8, -33.3, 1.15], [19.4, -33.1, 1.2],
+      [-7.4, 11.6, 1.05], [7.6, 11.2, 1.15], [-9.2, 3.2, 1.0], [9.4, -3.6, 1.1],
+    ];
+    const grassTufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftSpecs.length);
+    for (let i = 0; i < tuftSpecs.length; i++) {
+      const [gx, gz, sc] = tuftSpecs[i];
+      this._v1.set(gx, 0.0, gz);
+      this._euler.set(0, i * 0.85, 0);
+      this._quat.setFromEuler(this._euler);
+      this._v2.set(sc, sc * (0.85 + (i % 3) * 0.12), sc);
+      this._mat4.compose(this._v1, this._quat, this._v2);
+      grassTufts.setMatrixAt(i, this._mat4);
+    }
+    grassTufts.instanceMatrix.needsUpdate = true;
+    grassTufts.receiveShadow = true;
+    freezeStatic(grassTufts);
+    this.scene.add(grassTufts);
   }
 
   private initPools(): THREE.InstancedMesh {
@@ -878,42 +1063,87 @@ export class FpsEngine {
       this.decals.push(m);
     }
 
+    // 1-draw-call light rain LineSegments pool around camera (tight 16x16x10m volume -> rich visibility with zero extra vertices)
+    const rainVerts = new Float32Array(MAX_RAIN_DROPS * 6);
+    for (let i = 0; i < MAX_RAIN_DROPS; i++) {
+      this.rainDropsPos[i * 3] = (Math.random() - 0.5) * 16;
+      this.rainDropsPos[i * 3 + 1] = Math.random() * 10;
+      this.rainDropsPos[i * 3 + 2] = (Math.random() - 0.5) * 16;
+      this.rainDropSpeed[i] = 0.88 + Math.random() * 0.28;
+    }
+    this.rainGeo = new THREE.BufferGeometry();
+    this.rainPosAttr = new THREE.BufferAttribute(rainVerts, 3);
+    this.rainPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.rainGeo.setAttribute('position', this.rainPosAttr);
+    this.rainGeo.setDrawRange(0, this.rainActiveCount * 2);
+    const rainMat = new THREE.LineBasicMaterial({
+      color: 0xe2eef7,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+      fog: true,
+    });
+    this.rainLines = new THREE.LineSegments(this.rainGeo, rainMat);
+    this.rainLines.frustumCulled = false;
+    this.scene.add(this.rainLines);
+
+    // Subtle ground rain splash droplets for Balanced & High presets (disabled on Low for Intel HD 600)
+    const splashGeo = new THREE.CircleGeometry(0.055, 6);
+    splashGeo.rotateX(-Math.PI / 2);
+    const splashMat = new THREE.MeshBasicMaterial({
+      color: 0xd4e2ec,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    this.splashInstanced = new THREE.InstancedMesh(splashGeo, splashMat, MAX_RAIN_SPLASHES);
+    this.splashInstanced.frustumCulled = false;
+    this.splashInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < MAX_RAIN_SPLASHES; i++) {
+      this._mat4.makeScale(0, 0, 0);
+      this.splashInstanced.setMatrixAt(i, this._mat4);
+      const life = 0.22 + Math.random() * 0.14;
+      this.splashState.push({
+        x: (Math.random() - 0.5) * 18,
+        z: (Math.random() - 0.5) * 18,
+        age: Math.random() * life,
+        life,
+      });
+    }
+    this.splashInstanced.instanceMatrix.needsUpdate = true;
+    this.splashInstanced.visible = this.splashActiveCount > 0;
+    this.scene.add(this.splashInstanced);
+
     return sparkInst;
   }
 
   private applyQualitySettings(preset: QualityPreset, resizeNow = true): void {
     this.quality = preset;
-    if (this.isSoftwareGl) {
-      this.renderer.setPixelRatio(1);
-      this.renderer.shadowMap.enabled = false;
-      if (this.scene) this.scene.environment = null;
-    } else if (preset === 'low') {
-      // Crisp readable resolution with zero shadow/IBL overhead for Intel HD 600 & budget phones
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 0.92));
-      this.renderer.shadowMap.enabled = false;
-      if (this.scene) this.scene.environment = null;
-    } else if (preset === 'balanced') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
-      this.renderer.shadowMap.enabled = true;
-      if (this.sunLight && this.sunLight.shadow.mapSize.x !== 512) {
-        this.sunLight.shadow.mapSize.set(512, 512);
-        this.sunLight.shadow.map?.dispose();
-        this.sunLight.shadow.map = null;
-      }
-      if (this.scene && this.envRT) this.scene.environment = this.envRT.texture;
-    } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      this.renderer.shadowMap.enabled = true;
-      if (this.sunLight && this.sunLight.shadow.mapSize.x !== 1024) {
-        this.sunLight.shadow.mapSize.set(1024, 1024);
-        this.sunLight.shadow.map?.dispose();
-        this.sunLight.shadow.map = null;
-      }
-      if (this.scene && this.envRT) this.scene.environment = this.envRT.texture;
+    const profile = getQualityRenderProfile(preset, this.isSoftwareGl);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio));
+    this.renderer.shadowMap.enabled = profile.shadowsEnabled;
+
+    if (profile.shadowsEnabled && this.sunLight && this.sunLight.shadow.mapSize.x !== profile.shadowMapSize) {
+      this.sunLight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    if (this.scene) {
+      this.scene.environment = profile.useEnvironment && this.envRT ? this.envRT.texture : null;
     }
     if (this.sunLight) {
-      this.sunLight.castShadow = this.renderer.shadowMap.enabled;
+      this.sunLight.castShadow = profile.shadowsEnabled;
     }
+
+    this.rainActiveCount = profile.rainCount;
+    if (this.rainGeo) {
+      this.rainGeo.setDrawRange(0, this.rainActiveCount * 2);
+    }
+    this.splashActiveCount = profile.splashCount;
+    if (this.splashInstanced) {
+      this.splashInstanced.visible = this.splashActiveCount > 0;
+    }
+
     if (resizeNow) {
       this.handleResize();
     }
@@ -2268,11 +2498,94 @@ export class FpsEngine {
       this.flags[i].rotation.y = Math.sin(this.simTime * 2.8 + i * 1.4) * 0.16;
     }
 
-    // Zero-upload drifting airborne war dust / ash motes (transforms mesh instead of uploading vertex buffer!)
+    // Zero-upload drifting mist motes (transforms mesh instead of uploading vertex buffer!)
     if (this.dustPoints) {
       this.dustPoints.position.x = Math.sin(this.simTime * 0.22) * 3.8;
       this.dustPoints.position.y = Math.cos(this.simTime * 0.19) * 0.65;
       this.dustPoints.position.z = Math.cos(this.simTime * 0.14) * 2.2;
+    }
+
+    this.updateRain(dt);
+  }
+
+  private updateRain(dt: number): void {
+    if (!this.rainPosAttr) return;
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+    const spanXZ = 16;
+    const halfXZ = 8;
+    const maxH = 10;
+    const vx = -1.6;
+    const vy = -16.5;
+    const vz = -0.9;
+
+    const arr = this.rainPosAttr.array as Float32Array;
+    const count = this.rainActiveCount;
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const spd = this.rainDropSpeed[i];
+      let x = this.rainDropsPos[i3] + vx * spd * dt;
+      let y = this.rainDropsPos[i3 + 1] + vy * spd * dt;
+      let z = this.rainDropsPos[i3 + 2] + vz * spd * dt;
+
+      if (y < 0.05) {
+        y += maxH;
+        x = camX + (Math.random() - 0.5) * spanXZ;
+        z = camZ + (Math.random() - 0.5) * spanXZ;
+      } else {
+        x -= Math.floor((x - camX + halfXZ) / spanXZ) * spanXZ;
+        z -= Math.floor((z - camZ + halfXZ) / spanXZ) * spanXZ;
+      }
+
+      this.rainDropsPos[i3] = x;
+      this.rainDropsPos[i3 + 1] = y;
+      this.rainDropsPos[i3 + 2] = z;
+
+      const dxCam = x - camX;
+      const dzCam = z - camZ;
+      const vIdx = i * 6;
+      if (dxCam * dxCam + dzCam * dzCam < 0.72) {
+        arr[vIdx] = 0;
+        arr[vIdx + 1] = -20;
+        arr[vIdx + 2] = 0;
+        arr[vIdx + 3] = 0;
+        arr[vIdx + 4] = -20;
+        arr[vIdx + 5] = 0;
+      } else {
+        const streakSec = 0.032 * spd;
+        arr[vIdx] = x;
+        arr[vIdx + 1] = y;
+        arr[vIdx + 2] = z;
+        arr[vIdx + 3] = x - vx * streakSec;
+        arr[vIdx + 4] = y - vy * streakSec;
+        arr[vIdx + 5] = z - vz * streakSec;
+      }
+    }
+    this.rainPosAttr.needsUpdate = true;
+
+    if (this.splashInstanced && this.splashActiveCount > 0) {
+      for (let i = 0; i < MAX_RAIN_SPLASHES; i++) {
+        if (i >= this.splashActiveCount) {
+          this._mat4.makeScale(0, 0, 0);
+          this.splashInstanced.setMatrixAt(i, this._mat4);
+          continue;
+        }
+        const sp = this.splashState[i];
+        sp.age += dt;
+        if (sp.age >= sp.life) {
+          sp.age = 0;
+          sp.x = camX + (Math.random() - 0.5) * 20;
+          sp.z = camZ + (Math.random() - 0.5) * 20;
+        }
+        const t = sp.age / sp.life;
+        const sc = Math.sin(t * Math.PI) * 1.45;
+        this._v1.set(sp.x, 0.08, sp.z);
+        this._quat.identity();
+        this._v2.set(sc, 1, sc);
+        this._mat4.compose(this._v1, this._quat, this._v2);
+        this.splashInstanced.setMatrixAt(i, this._mat4);
+      }
+      this.splashInstanced.instanceMatrix.needsUpdate = true;
     }
   }
 

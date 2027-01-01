@@ -253,31 +253,56 @@ export function PlayingHud({
         </div>
       )}
 
-      {/* Bottom-Left player vitality (locked fixed width, desktop only — touch uses top-left HP readout) */}
-      {!hud.isTouchActive && (
+      {/* Bottom-Left player vitality + small FPS readout directly beneath the card */}
+      {!hud.isTouchActive ? (
         <div
-          className="absolute bottom-5 left-6 flex flex-col gap-1.5 px-3.5 py-2.5 rounded-sm w-[176px]"
-          style={{ backgroundColor: 'rgba(18, 22, 16, 0.58)' }}
+          className="absolute bottom-3 left-6 flex flex-col items-start gap-1"
+          style={{
+            marginBottom: 'env(safe-area-inset-bottom)',
+            marginLeft: 'env(safe-area-inset-left)',
+          }}
         >
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-baseline gap-1.5">
-              <span className="hud-num text-3xl font-semibold leading-none text-[#f4f6ef]">
-                {hud.hp}
-              </span>
-              <span className="text-[11px] uppercase tracking-[0.14em] text-[#dde1d5]">
-                HP
+          <div
+            className="flex flex-col gap-1.5 px-3.5 py-2.5 rounded-sm w-[176px]"
+            style={{ backgroundColor: 'rgba(18, 22, 16, 0.58)' }}
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex items-baseline gap-1.5">
+                <span className="hud-num text-3xl font-semibold leading-none text-[#f4f6ef]">
+                  {hud.hp}
+                </span>
+                <span className="text-[11px] uppercase tracking-[0.14em] text-[#dde1d5]">
+                  HP
+                </span>
+              </div>
+              <span className="text-[11px] uppercase tracking-wider text-[#cfd4c5]">
+                {hud.crouching ? 'Crouch' : hud.sprinting ? 'Sprint' : 'Stand'}
               </span>
             </div>
-            <span className="text-[11px] uppercase tracking-wider text-[#cfd4c5]">
-              {hud.crouching ? 'Crouch' : hud.sprinting ? 'Sprint' : 'Stand'}
-            </span>
+            <div className="w-full h-1.5 bg-black/50 overflow-hidden rounded-xs">
+              <div
+                className="h-full bg-[#e6ebe0] transition-[width] duration-75"
+                style={{ width: `${Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100))}%` }}
+              />
+            </div>
           </div>
-          <div className="w-full h-1.5 bg-black/50 overflow-hidden rounded-xs">
-            <div
-              className="h-full bg-[#e6ebe0] transition-[width] duration-75"
-              style={{ width: `${Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100))}%` }}
-            />
+          <div
+            className="hud-num text-[11px] leading-none tracking-wider text-[#e2e6da]/80 px-0.5"
+            data-testid="fps-counter"
+          >
+            {hud.fps} FPS
           </div>
+        </div>
+      ) : (
+        <div
+          className="absolute bottom-1.5 left-3 hud-num text-[10px] leading-none tracking-wider text-[#e2e6da]/80"
+          style={{
+            marginBottom: 'env(safe-area-inset-bottom)',
+            marginLeft: 'env(safe-area-inset-left)',
+          }}
+          data-testid="fps-counter"
+        >
+          {hud.fps} FPS
         </div>
       )}
 

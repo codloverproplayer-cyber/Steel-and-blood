@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   COVER_COLLIDERS,
   DUMMY_RESPAWN_SECONDS,
+  getQualityRenderProfile,
   M1_GARAND,
+  MAX_RAIN_DROPS,
+  MAX_RAIN_SPLASHES,
   PLAYER_RADIUS,
   SPAWN_POS,
   WEAPON_SPAWN_POS,
@@ -87,4 +90,24 @@ test('dummy takes damage, topples on KO, and respawns cleanly after delay', () =
   assert.equal(d.alive, true);
   assert.equal(d.hp, d.maxHp);
   assert.equal(d.toppleAngle, 0);
+});
+
+test('quality profiles keep low mode shadowless & light-rain budgeted within pool limits', () => {
+  const low = getQualityRenderProfile('low', false);
+  assert.equal(low.shadowsEnabled, false);
+  assert.equal(low.useEnvironment, false);
+  assert.equal(low.splashCount, 0);
+  assert.ok(low.maxPixelRatio <= 0.92);
+  assert.ok(low.rainCount > 0 && low.rainCount <= MAX_RAIN_DROPS);
+
+  const balanced = getQualityRenderProfile('balanced', false);
+  assert.equal(balanced.shadowsEnabled, true);
+  assert.equal(balanced.shadowMapSize, 512);
+  assert.ok(balanced.rainCount > low.rainCount && balanced.rainCount <= MAX_RAIN_DROPS);
+
+  const high = getQualityRenderProfile('high', false);
+  assert.equal(high.shadowsEnabled, true);
+  assert.equal(high.shadowMapSize, 1024);
+  assert.equal(high.rainCount, MAX_RAIN_DROPS);
+  assert.equal(high.splashCount, MAX_RAIN_SPLASHES);
 });

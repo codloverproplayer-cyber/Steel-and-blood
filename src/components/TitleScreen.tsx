@@ -4,7 +4,15 @@ interface TitleScreenProps {
 
 export function TitleScreen({ onStart }: TitleScreenProps) {
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-6 sm:p-10 md:p-14">
+    <div
+      className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-5 sm:p-10 md:p-14 [@media(max-height:480px)]:py-4 [@media(max-height:480px)]:px-6"
+      style={{
+        paddingTop: 'max(1rem, env(safe-area-inset-top))',
+        paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+        paddingLeft: 'max(1.25rem, env(safe-area-inset-left))',
+        paddingRight: 'max(1.25rem, env(safe-area-inset-right))',
+      }}
+    >
       {/* Subtle top-left / left-edge scrim for reliable contrast over sunlit sky & plain */}
       <div
         aria-hidden="true"
@@ -20,7 +28,7 @@ export function TitleScreen({ onStart }: TitleScreenProps) {
           {/* Custom inline SVG tactical stencil emblem + wordmark */}
           <svg
             viewBox="0 0 380 86"
-            className="w-72 sm:w-88 h-auto mb-5"
+            className="w-60 sm:w-88 [@media(max-height:480px)]:w-56 h-auto mb-4 sm:mb-5 [@media(max-height:480px)]:mb-3"
             role="img"
             aria-label="Fieldline"
           >
@@ -50,7 +58,7 @@ export function TitleScreen({ onStart }: TitleScreenProps) {
             type="button"
             data-start="true"
             onClick={onStart}
-            className="display-font inline-flex items-center justify-center px-9 py-3.5 text-xl font-bold tracking-[0.14em] uppercase text-[#171b14] bg-[#d9b25a] hover:bg-[#e7c46f] active:scale-[0.98] transition-transform cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3f4ed]"
+            className="display-font inline-flex items-center justify-center px-8 py-3 sm:px-9 sm:py-3.5 [@media(max-height:480px)]:px-7 [@media(max-height:480px)]:py-2.5 text-lg sm:text-xl font-bold tracking-[0.14em] uppercase text-[#171b14] bg-[#d9b25a] hover:bg-[#e7c46f] active:scale-[0.98] transition-transform cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f3f4ed]"
           >
             Deploy
           </button>
@@ -58,11 +66,11 @@ export function TitleScreen({ onStart }: TitleScreenProps) {
       </div>
 
       {/* Single flat borderless inline control hint along bottom safe margin */}
-      <div className="relative z-10 text-xs sm:text-[13px] tracking-wide text-[#e8ece0]/85 hud-text-shadow">
-        <span className="hidden sm:inline">
+      <div className="relative z-10 text-[11px] sm:text-[13px] tracking-wide text-[#e8ece0]/85 hud-text-shadow leading-snug">
+        <span className="hidden md:inline">
           WASD Move · Shift Sprint · Space Jump · C Crouch · E Pick up · Click Fire · Right-Click ADS · R Reload · Esc Pause
         </span>
-        <span className="sm:hidden">
+        <span className="md:hidden">
           Left Stick Move · Right Area Look · Tap Buttons to Fire &amp; ADS
         </span>
       </div>

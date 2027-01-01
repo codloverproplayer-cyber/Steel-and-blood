@@ -77,3 +77,60 @@ export const COVER_COLLIDERS: BoxCollider[] = [
   { id: 'cover_flank_left', minX: -17.5, maxX: -16.5, minZ: -14.5, maxZ: -8.5, height: 2.2 },
   { id: 'backstop_berm', minX: -24, maxX: 24, minZ: -38, maxZ: -34, height: 4.5 },
 ];
+
+export const MAX_RAIN_DROPS = 220;
+export const MAX_RAIN_SPLASHES = 20;
+
+export interface QualityRenderProfile {
+  maxPixelRatio: number;
+  shadowsEnabled: boolean;
+  shadowMapSize: number;
+  useEnvironment: boolean;
+  rainCount: number;
+  splashCount: number;
+}
+
+export function getQualityRenderProfile(
+  preset: 'low' | 'balanced' | 'high',
+  isSoftwareGl: boolean
+): QualityRenderProfile {
+  if (isSoftwareGl) {
+    return {
+      maxPixelRatio: 1,
+      shadowsEnabled: false,
+      shadowMapSize: 0,
+      useEnvironment: false,
+      rainCount: 95,
+      splashCount: 0,
+    };
+  }
+  if (preset === 'low') {
+    return {
+      maxPixelRatio: 0.92,
+      shadowsEnabled: false,
+      shadowMapSize: 0,
+      useEnvironment: false,
+      rainCount: 95,
+      splashCount: 0,
+    };
+  }
+  if (preset === 'balanced') {
+    return {
+      maxPixelRatio: 1.15,
+      shadowsEnabled: true,
+      shadowMapSize: 512,
+      useEnvironment: true,
+      rainCount: 155,
+      splashCount: 12,
+    };
+  }
+  return {
+    maxPixelRatio: 1.5,
+    shadowsEnabled: true,
+    shadowMapSize: 1024,
+    useEnvironment: true,
+    rainCount: 220,
+    splashCount: 20,
+  };
+}
+

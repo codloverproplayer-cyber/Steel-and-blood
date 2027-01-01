@@ -264,7 +264,7 @@ export function MobileHudEditor({
 
       {/* Compact floating editor bar centered cleanly clear of locked badges */}
       <div
-        className="fixed left-1/2 top-16 [@media(max-height:520px)]:top-14 z-50 w-[min(94vw,470px)] rounded-sm px-3.5 py-2.5 text-[#eef1e8] shadow-xl"
+        className="fixed left-1/2 top-16 [@media(max-height:520px)]:top-3 z-50 w-[min(94vw,470px)] [@media(max-height:520px)]:w-[min(64vw,420px)] rounded-sm px-3.5 py-2.5 [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-2 text-[#eef1e8] shadow-xl"
         style={{
           transform: 'translateX(-50%)',
           backgroundColor: 'rgba(28, 34, 25, 0.94)',

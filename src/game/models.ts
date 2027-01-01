@@ -100,11 +100,11 @@ function createGarandMaterials(textures: ProceduralTextureSet): Record<string, T
       map: textures.walnut,
       side: THREE.DoubleSide,
     }),
-    // Parkerized WWII steel (lighter than pure black so it reads crisp without IBL on Intel HD 600!)
+    // Parkerized WWII steel with crisp rain-dampened sky highlight (fast MeshPhongMaterial)
     anodised_aluminium: new THREE.MeshPhongMaterial({
-      color: 0x3f4642,
-      specular: 0xa4afa8,
-      shininess: 44,
+      color: 0x3b4340,
+      specular: 0xb6c5be,
+      shininess: 54,
       side: THREE.DoubleSide,
     }),
     brass: new THREE.MeshPhongMaterial({

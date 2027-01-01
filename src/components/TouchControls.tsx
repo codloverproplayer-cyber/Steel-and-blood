@@ -234,7 +234,7 @@ export function TouchControls({
             ...placeStyle('pickup'),
             border: '2px solid rgba(248, 245, 232, 0.65)',
           }}
-          aria-label="Pick up M1 Carbine"
+          aria-label={`Pick up ${hud.pickupLabel}`}
         >
           <Hand className="w-5 h-5 stroke-[2.2]" />
         </button>
