@@ -111,3 +111,45 @@ export function advanceFireClock(
   }
   return { shotsFired, nextShotTime: scheduled, ammo: remaining };
 }
+
+export interface TriggerFireResult extends FireClockResult {
+  triggerConsumed: boolean;
+}
+
+/**
+ * Unified trigger step supporting semi-auto (one bullet per fresh press, holding does NOT
+ * keep firing) and full-auto (continuous scheduled RPM while held).
+ */
+export function stepTriggerFire(
+  now: number,
+  fireMode: 'semi' | 'burst' | 'auto',
+  triggerHeld: boolean,
+  triggerConsumed: boolean,
+  ammo: number,
+  nextShotTime: number,
+  fireRateRps: number
+): TriggerFireResult {
+  if (!triggerHeld) {
+    return { shotsFired: 0, nextShotTime, ammo, triggerConsumed: false };
+  }
+  if (ammo <= 0) {
+    return { shotsFired: 0, nextShotTime, ammo, triggerConsumed };
+  }
+  const interval = 1 / Math.max(0.01, fireRateRps);
+
+  if (fireMode === 'auto') {
+    const res = advanceFireClock(now, true, ammo, nextShotTime, fireRateRps);
+    return { ...res, triggerConsumed: false };
+  }
+
+  // Semi-auto (and burst fallback): strictly one round per fresh trigger pull
+  if (triggerConsumed || now < nextShotTime) {
+    return { shotsFired: 0, nextShotTime, ammo, triggerConsumed };
+  }
+  return {
+    shotsFired: 1,
+    nextShotTime: now + interval,
+    ammo: ammo - 1,
+    triggerConsumed: true,
+  };
+}

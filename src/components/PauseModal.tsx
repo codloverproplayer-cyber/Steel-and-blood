@@ -9,6 +9,7 @@ interface PauseModalProps {
   onSensitivity: (value: number) => void;
   onControlMode: (mode: ControlMode) => void;
   onRespawnDummy: () => void;
+  onOpenHudEditor: () => void;
 }
 
 export function PauseModal({
@@ -20,6 +21,7 @@ export function PauseModal({
   onSensitivity,
   onControlMode,
   onRespawnDummy,
+  onOpenHudEditor,
 }: PauseModalProps) {
   const accuracy =
     hud.shotsFired > 0 ? Math.round((hud.shotsHit / hud.shotsFired) * 100) : 0;
@@ -126,6 +128,13 @@ export function PauseModal({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={onOpenHudEditor}
+              className="mt-2 w-full py-2 text-xs font-semibold uppercase tracking-wide rounded-sm bg-white/10 hover:bg-white/18 text-[#d9b25a] cursor-pointer transition-colors"
+            >
+              Customize Mobile HUD
+            </button>
           </div>
         </div>
 

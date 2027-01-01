@@ -4,27 +4,38 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { MobileHudEditor } from './components/MobileHudEditor';
 import { PauseModal } from './components/PauseModal';
 import { PlayingHud } from './components/PlayingHud';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
-import { M1_CARBINE } from './game/constants';
+import { M1_GARAND } from './game/constants';
 import { FpsEngine } from './game/FpsEngine';
+import {
+  detectHudOrientation,
+  loadMobileHudLayout,
+  saveMobileHudLayout,
+  type HudOrientation,
+  type MobileHudLayout,
+} from './game/mobileHudLayout';
 import type { HudSnapshot } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   hasWeapon: false,
   weaponName: 'Unarmed',
-  caliber: M1_CARBINE.caliber,
-  ammo: M1_CARBINE.magSize,
-  magSize: M1_CARBINE.magSize,
-  reserve: M1_CARBINE.reserveStart,
+  weaponCategory: M1_GARAND.category,
+  fireMode: M1_GARAND.fireMode,
+  weaponIconPath: M1_GARAND.iconPath,
+  caliber: M1_GARAND.caliber,
+  ammo: M1_GARAND.magSize,
+  magSize: M1_GARAND.magSize,
+  reserve: M1_GARAND.reserveStart,
   reloading: false,
   reloadProgress: 0,
   canPickup: false,
   pickupDistance: 4.6,
-  pickupLabel: M1_CARBINE.name,
+  pickupLabel: M1_GARAND.name,
   ads: false,
   crouching: false,
   sprinting: false,
@@ -58,6 +69,33 @@ export default function App() {
   const engineRef = useRef<FpsEngine | null>(null);
   const pickupPromptRef = useRef<HTMLButtonElement | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [editingHud, setEditingHud] = useState(false);
+  const [orientation, setOrientation] = useState<HudOrientation>(() =>
+    typeof window !== 'undefined'
+      ? detectHudOrientation(window.innerWidth, window.innerHeight)
+      : 'landscape'
+  );
+  const [touchLayout, setTouchLayout] = useState<MobileHudLayout>(() =>
+    loadMobileHudLayout(
+      typeof window !== 'undefined'
+        ? detectHudOrientation(window.innerWidth, window.innerHeight)
+        : 'landscape'
+    )
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      const nextOri = detectHudOrientation(window.innerWidth, window.innerHeight);
+      setOrientation((prev) => {
+        if (prev !== nextOri) {
+          setTouchLayout(loadMobileHudLayout(nextOri));
+        }
+        return nextOri;
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -96,6 +134,19 @@ export default function App() {
     };
   }, []);
 
+  const handleOpenHudEditor = () => {
+    setEditingHud(true);
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+  };
+
+  const handleSaveHudLayout = (next: MobileHudLayout) => {
+    setTouchLayout(next);
+    saveMobileHudLayout(orientation, next);
+    setEditingHud(false);
+  };
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#1b1f1a]">
       {/* Isolated WebGL canvas host outside re-rendering HUD siblings */}
@@ -109,14 +160,18 @@ export default function App() {
         <>
           <PlayingHud
             hud={hud}
+            weaponLayout={touchLayout.weapon}
+            hideWeaponDisplay={editingHud}
             pickupPromptRef={pickupPromptRef}
             onToggleMute={() => engineRef.current?.toggleMute()}
             onTogglePause={() => engineRef.current?.togglePause()}
             onPickup={() => engineRef.current?.triggerPickupOrDrop()}
+            onOpenHudEditor={handleOpenHudEditor}
           />
-          {hud.isTouchActive && (
+          {hud.isTouchActive && !editingHud && (
             <TouchControls
               hud={hud}
+              layout={touchLayout}
               onMove={(nx, ny, sprint) => engineRef.current?.setTouchMove(nx, ny, sprint)}
               onLookDelta={(dx, dy) => engineRef.current?.addTouchLookDelta(dx, dy)}
               onTapWorld={(cx, cy) => engineRef.current?.tryTapPickupAtScreenPoint(cx, cy)}
@@ -131,7 +186,7 @@ export default function App() {
         </>
       )}
 
-      {hud.phase === 'paused' && (
+      {hud.phase === 'paused' && !editingHud && (
         <PauseModal
           hud={hud}
           onResume={() => engineRef.current?.togglePause()}
@@ -141,6 +196,17 @@ export default function App() {
           onSensitivity={(val) => engineRef.current?.setSensitivity(val)}
           onControlMode={(mode) => engineRef.current?.setControlMode(mode)}
           onRespawnDummy={() => engineRef.current?.respawnDummyNow()}
+          onOpenHudEditor={handleOpenHudEditor}
+        />
+      )}
+
+      {editingHud && (
+        <MobileHudEditor
+          hud={hud}
+          orientation={orientation}
+          initialLayout={touchLayout}
+          onSave={handleSaveHudLayout}
+          onCancel={() => setEditingHud(false)}
         />
       )}
     </div>

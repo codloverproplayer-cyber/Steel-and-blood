@@ -1,21 +1,29 @@
-import { Pause, Smartphone, Volume2, VolumeX } from 'lucide-react';
+import { Hand, Pause, SlidersHorizontal, Smartphone, Volume2, VolumeX } from 'lucide-react';
 import { type RefObject, useEffect, useState } from 'react';
+import type { HudControlPlacement } from '../game/mobileHudLayout';
 import type { HudSnapshot } from '../game/types';
+import { M1GarandIcon } from './M1GarandIcon';
 
 interface PlayingHudProps {
   hud: HudSnapshot;
+  weaponLayout: HudControlPlacement;
+  hideWeaponDisplay?: boolean;
   pickupPromptRef: RefObject<HTMLButtonElement | null>;
   onToggleMute: () => void;
   onTogglePause: () => void;
   onPickup: () => void;
+  onOpenHudEditor: () => void;
 }
 
 export function PlayingHud({
   hud,
+  weaponLayout,
+  hideWeaponDisplay = false,
   pickupPromptRef,
   onToggleMute,
   onTogglePause,
   onPickup,
+  onOpenHudEditor,
 }: PlayingHudProps) {
   const [markerVisible, setMarkerVisible] = useState(false);
 
@@ -34,7 +42,7 @@ export function PlayingHud({
     <div className="fixed inset-0 z-10 pointer-events-none select-none hud-text-shadow">
       {/* Top-Left minimal perimeter readout: KOs & Dummy range */}
       <div
-        className="absolute top-4 left-4 sm:top-5 sm:left-6 flex items-center gap-3.5 px-3 py-2 rounded-sm"
+        className="absolute top-4 left-4 sm:top-5 sm:left-6 flex items-center gap-3.5 px-3 py-2 rounded-sm min-w-[116px]"
         style={{
           backgroundColor: 'rgba(18, 22, 16, 0.56)',
           marginTop: 'env(safe-area-inset-top)',
@@ -42,7 +50,10 @@ export function PlayingHud({
         }}
       >
         <div className="leading-none">
-          <div className="hud-num text-2xl sm:text-3xl font-semibold leading-none text-[#f4f6ef]" data-testid="ko-count">
+          <div
+            className="hud-num text-2xl sm:text-3xl font-semibold leading-none text-[#f4f6ef]"
+            data-testid="ko-count"
+          >
             {hud.kos}
           </div>
           <div className="text-[10px] tracking-[0.14em] uppercase text-[#d9b25a] mt-1">
@@ -52,8 +63,8 @@ export function PlayingHud({
         <div className="h-7 w-px bg-white/15" aria-hidden="true" />
         <div className="flex flex-col text-xs leading-tight text-[#eef1e8]">
           <span className="hud-num font-semibold">{hud.dummyDistance}m</span>
-          <span className="text-[#d6dbc9]">
-            {hud.dummyAlive ? `${hud.dummyHp} HP` : `Respawn ${hud.dummyRespawnSec.toFixed(1)}s`}
+          <span className="text-[#d6dbc9] whitespace-nowrap">
+            {hud.dummyAlive ? `${hud.dummyHp} HP` : `${hud.dummyRespawnSec.toFixed(1)}s`}
           </span>
         </div>
       </div>
@@ -67,34 +78,51 @@ export function PlayingHud({
         }}
       >
         {hud.isTouchActive && (
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              void (async () => {
-                try {
-                  if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-                    await document.documentElement.requestFullscreen();
+          <>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenHudEditor();
+              }}
+              className="pointer-events-auto w-9 h-9 rounded-sm flex items-center justify-center text-[#f4f6ef] hover:bg-white/20 cursor-pointer"
+              style={{ backgroundColor: 'rgba(18, 22, 16, 0.62)' }}
+              aria-label="Customize mobile HUD layout"
+              title="Customize HUD"
+              data-testid="open-hud-editor"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                void (async () => {
+                  try {
+                    if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+                      await document.documentElement.requestFullscreen();
+                    }
+                    const ori = screen.orientation as unknown as {
+                      lock?: (mode: string) => Promise<void>;
+                    };
+                    if (ori?.lock) {
+                      await ori.lock('landscape');
+                    }
+                  } catch {
+                    // Ignore browsers/iframes that disallow orientation lock
                   }
-                  const ori = screen.orientation as unknown as {
-                    lock?: (mode: string) => Promise<void>;
-                  };
-                  if (ori?.lock) {
-                    await ori.lock('landscape');
-                  }
-                } catch {
-                  // Ignore browsers/iframes that disallow orientation lock
-                }
-              })();
-            }}
-            className="pointer-events-auto w-9 h-9 rounded-sm flex items-center justify-center text-[#f4f6ef] hover:bg-white/20 cursor-pointer"
-            style={{ backgroundColor: 'rgba(18, 22, 16, 0.62)' }}
-            aria-label="Lock landscape mode"
-            title="Landscape mode"
-          >
-            <Smartphone className="w-4 h-4 rotate-90" />
-          </button>
+                })();
+              }}
+              className="pointer-events-auto w-9 h-9 rounded-sm flex items-center justify-center text-[#f4f6ef] hover:bg-white/20 cursor-pointer"
+              style={{ backgroundColor: 'rgba(18, 22, 16, 0.62)' }}
+              aria-label="Lock landscape mode"
+              title="Landscape mode"
+            >
+              <Smartphone className="w-4 h-4 rotate-90" />
+            </button>
+          </>
         )}
         <button
           type="button"
@@ -176,17 +204,18 @@ export function PlayingHud({
         )}
       </div>
 
-      {/* World-anchored diegetic pickup prompt riding directly over the grounded rifle (fades in on approach) */}
+      {/* World-anchored diegetic pickup prompt riding directly over the grounded rifle (sideview icon) */}
       <button
         ref={pickupPromptRef}
         type="button"
         tabIndex={-1}
         data-testid="gun-pickup-prompt"
+        aria-label="Pick up M1 Garand"
         onClick={(e) => {
           e.currentTarget.blur();
           onPickup();
         }}
-        className="fixed left-0 top-0 flex items-center gap-1.5 whitespace-nowrap px-1 py-0.5 text-[#f4f6ef] cursor-pointer will-change-transform hud-text-shadow"
+        className="fixed left-0 top-0 flex items-center gap-2 whitespace-nowrap px-1.5 py-0.5 text-[#f4f6ef] cursor-pointer will-change-transform drop-shadow-[0_2px_4px_rgba(0,0,0,0.75)]"
         style={{
           opacity: 0,
           visibility: 'hidden',
@@ -194,18 +223,21 @@ export function PlayingHud({
           transform: 'translate3d(-999px, -999px, 0) translate(-50%, -100%)',
         }}
       >
-        {hud.canPickup && !hud.isTouchActive && (
-          <span className="hud-num px-1.5 py-0.5 text-[11px] leading-none bg-[#d9b25a] text-[#171b14] rounded-xs font-semibold shadow-sm">
-            E
-          </span>
-        )}
-        <span className="display-font text-base sm:text-lg font-bold tracking-[0.08em] uppercase">
-          {hud.canPickup
-            ? hud.isTouchActive
-              ? `Tap · ${hud.pickupLabel}`
-              : hud.pickupLabel
-            : hud.pickupLabel}
-        </span>
+        {hud.canPickup &&
+          (hud.isTouchActive ? (
+            <span className="p-1 bg-[#d9b25a] text-[#171b14] rounded-xs shadow-sm flex items-center justify-center">
+              <Hand className="w-3.5 h-3.5" />
+            </span>
+          ) : (
+            <span className="hud-num px-1.5 py-0.5 text-[11px] leading-none bg-[#d9b25a] text-[#171b14] rounded-xs font-semibold shadow-sm">
+              E
+            </span>
+          ))}
+        <M1GarandIcon
+          src={hud.weaponIconPath}
+          alt={hud.pickupLabel}
+          className="w-20 h-6"
+        />
       </button>
 
       {/* Brief subtle click-to-aim cue when pointer unlocked on desktop */}
@@ -221,74 +253,109 @@ export function PlayingHud({
         </div>
       )}
 
-      {/* Bottom-Left player vitality (desktop only — on touch, bottom-left houses the thumb stick) */}
+      {/* Bottom-Left player vitality (locked fixed width, desktop only — touch uses top-left HP readout) */}
       {!hud.isTouchActive && (
         <div
-          className="absolute bottom-5 left-6 flex flex-col gap-1.5 px-3.5 py-2.5 rounded-sm"
+          className="absolute bottom-5 left-6 flex flex-col gap-1.5 px-3.5 py-2.5 rounded-sm w-[176px]"
           style={{ backgroundColor: 'rgba(18, 22, 16, 0.58)' }}
         >
-          <div className="flex items-baseline gap-2">
-            <span className="hud-num text-3xl font-semibold leading-none text-[#f4f6ef]">
-              {hud.hp}
-            </span>
-            <span className="text-[11px] uppercase tracking-[0.14em] text-[#dde1d5]">
-              HP
-            </span>
-            <span className="text-[11px] text-[#cfd4c5] ml-2">
+          <div className="flex items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-1.5">
+              <span className="hud-num text-3xl font-semibold leading-none text-[#f4f6ef]">
+                {hud.hp}
+              </span>
+              <span className="text-[11px] uppercase tracking-[0.14em] text-[#dde1d5]">
+                HP
+              </span>
+            </div>
+            <span className="text-[11px] uppercase tracking-wider text-[#cfd4c5]">
               {hud.crouching ? 'Crouch' : hud.sprinting ? 'Sprint' : 'Stand'}
             </span>
           </div>
-          <div className="w-36 h-1.5 bg-black/50 overflow-hidden rounded-xs">
+          <div className="w-full h-1.5 bg-black/50 overflow-hidden rounded-xs">
             <div
-              className="h-full bg-[#e6ebe0]"
+              className="h-full bg-[#e6ebe0] transition-[width] duration-75"
               style={{ width: `${Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100))}%` }}
             />
           </div>
         </div>
       )}
 
-      {/* Bottom-Right weapon & ammo readout (shifts cleanly under utility buttons on touch devices) */}
+      {/* Weapon & ammo readout — fixed height with always-reserved reload bar slot so reloading NEVER shifts layout */}
+      {!hideWeaponDisplay && (
       <div
+        data-testid="weapon-display"
         className={`absolute ${
+          hud.isTouchActive ? '' : 'bottom-5 right-6'
+        } flex flex-col items-end justify-between px-3.5 py-2.5 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-2 rounded-sm ${
           hud.isTouchActive
-            ? 'top-16 right-4 [@media(max-height:520px)]:top-4 [@media(max-height:520px)]:right-[10.25rem]'
-            : 'bottom-5 right-6'
-        } text-right px-3.5 py-2 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5 rounded-sm`}
-        style={{ backgroundColor: 'rgba(18, 22, 16, 0.58)' }}
+            ? 'w-[126px] h-[68px] [@media(max-height:520px)]:w-[116px] [@media(max-height:520px)]:h-[58px]'
+            : 'w-[164px] h-[94px]'
+        }`}
+        style={
+          hud.isTouchActive
+            ? {
+                backgroundColor: 'rgba(18, 22, 16, 0.58)',
+                left: `${(weaponLayout.xPct * 100).toFixed(2)}%`,
+                top: `${(weaponLayout.yPct * 100).toFixed(2)}%`,
+                transform: `translate(-50%, -50%) scale(${weaponLayout.scale})`,
+                opacity: weaponLayout.opacity,
+              }
+            : { backgroundColor: 'rgba(18, 22, 16, 0.58)' }
+        }
       >
-        <div className="display-font text-base sm:text-lg font-bold tracking-[0.08em] uppercase text-[#eef1e8] leading-tight">
-          {hud.weaponName}
+        {/* Top row: side-profile M1 Garand icon (or subtle unarmed placeholder) */}
+        <div className="flex items-center justify-end w-full h-6 [@media(max-height:520px)]:h-5">
+          {hud.hasWeapon ? (
+            <M1GarandIcon
+              src={hud.weaponIconPath}
+              alt={hud.weaponName}
+              className={`${
+                hud.isTouchActive ? 'w-[88px] h-6 [@media(max-height:520px)]:w-[78px] [@media(max-height:520px)]:h-5' : 'w-[116px] h-7'
+              }`}
+            />
+          ) : (
+            <span className="text-[10px] uppercase tracking-[0.16em] text-[#cfd4c5]/80">
+              Unarmed
+            </span>
+          )}
         </div>
-        {hud.hasWeapon ? (
-          <>
-            <div className="flex items-baseline justify-end gap-1.5 leading-none mt-0.5">
+
+        {/* Middle row: ammo count (keeps stable height even when unarmed) */}
+        <div className="flex items-baseline justify-end gap-1.5 leading-none w-full">
+          {hud.hasWeapon ? (
+            <>
               <span
                 className={`hud-num ${
-                  hud.isTouchActive ? 'text-2xl' : 'text-4xl'
+                  hud.isTouchActive ? 'text-2xl [@media(max-height:520px)]:text-xl' : 'text-3xl'
                 } font-semibold ${hud.ammo <= 3 ? 'text-[#e05236]' : 'text-[#f4f6ef]'}`}
                 data-testid="ammo-count"
               >
                 {hud.ammo}
               </span>
-              <span className="hud-num text-sm sm:text-base text-[#d6dbc9]">
+              <span className="hud-num text-xs sm:text-sm text-[#d6dbc9]">
                 / {hud.reserve}
               </span>
-            </div>
-            {hud.reloading && (
-              <div className="mt-1.5 w-28 ml-auto h-1 bg-black/55 overflow-hidden rounded-xs">
-                <div
-                  className="h-full bg-[#d9b25a]"
-                  style={{ width: `${Math.round(hud.reloadProgress * 100)}%` }}
-                />
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="text-xs text-[#e0e4d6] mt-0.5">
-            {hud.pickupDistance < 40 ? `M1 Carbine · ${hud.pickupDistance.toFixed(1)}m` : 'No weapon'}
-          </div>
-        )}
+            </>
+          ) : (
+            <span className="hud-num text-lg text-[#cfd4c5]/45">—</span>
+          )}
+        </div>
+
+        {/* Always-reserved reload progress bar slot (zero layout shift!) */}
+        <div
+          className={`w-full h-1 rounded-xs overflow-hidden bg-black/50 transition-opacity duration-100 ${
+            hud.hasWeapon && hud.reloading ? 'opacity-100' : 'opacity-0'
+          }`}
+          aria-hidden={!hud.reloading}
+        >
+          <div
+            className="h-full bg-[#d9b25a]"
+            style={{ width: `${Math.round((hud.reloading ? hud.reloadProgress : 0) * 100)}%` }}
+          />
+        </div>
       </div>
+      )}
     </div>
   );
 }

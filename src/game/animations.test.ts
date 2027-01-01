@@ -21,30 +21,28 @@ test('pickup prompt fades in gradually as player approaches the gun', () => {
   assert.equal(computePickupPromptAlpha(1.1), 1);
 });
 
-test('reload pose starts and ends neutral and sequences mag swap + bolt rack', () => {
+test('reload pose starts and ends neutral and sequences top-loaded Garand en-bloc clip + bolt slam', () => {
   const start = evaluateReloadPose(0);
-  assert.equal(start.magVisible, true);
-  assert.equal(start.magPos.y, 0);
-  assert.equal(start.boltPull, 0);
+  assert.equal(start.magVisible, false);
+  assert.equal(start.boltPull, 1);
   assert.equal(start.weaponRot.z, 0);
 
-  const pullOut = evaluateReloadPose(0.32);
-  assert.ok(pullOut.magPos.y < -0.1, 'depleted mag must drop downward');
-  assert.ok(pullOut.weaponRot.z > 0.2, 'rifle should cant to show magwell');
+  const hoverAbovePort = evaluateReloadPose(0.38);
+  assert.equal(hoverAbovePort.magVisible, true);
+  assert.ok(hoverAbovePort.magPos.y > 0.07, 'loaded en-bloc clip must hover above top loading port');
+  assert.ok(hoverAbovePort.weaponRot.z > 0.2, 'rifle should cant to expose top loading port');
+  assert.equal(hoverAbovePort.boltPull, 1, 'bolt stays locked rearward while loading clip');
 
-  const swapHidden = evaluateReloadPose(0.44);
-  assert.equal(swapHidden.magVisible, false);
+  const latched = evaluateReloadPose(0.60);
+  assert.equal(latched.magVisible, true);
+  assert.equal(latched.magPos.y, 0, 'en-bloc clip must seat flush down into receiver');
 
-  const insertFresh = evaluateReloadPose(0.60);
-  assert.equal(insertFresh.magVisible, true);
-  assert.ok(insertFresh.magPos.y < 0 && insertFresh.magPos.y > -0.2);
-
-  const boltRack = evaluateReloadPose(0.795);
-  assert.ok(boltRack.boltPull > 0.85, 'bolt handle must rack rearward near end of reload');
+  const boltSlam = evaluateReloadPose(0.95);
+  assert.equal(boltSlam.boltPull, 0, 'op-rod and bolt slam forward after clip latches');
+  assert.equal(boltSlam.magVisible, false, 'clip is enclosed once bolt closes');
 
   const end = evaluateReloadPose(1);
-  assert.equal(end.magVisible, true);
-  assert.equal(end.magPos.y, 0);
+  assert.equal(end.magVisible, false);
   assert.equal(end.boltPull, 0);
   assert.ok(Math.abs(end.weaponRot.x) < 1e-6);
   assert.ok(Math.abs(end.weaponRot.z) < 1e-6);

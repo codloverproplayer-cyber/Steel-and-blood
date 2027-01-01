@@ -1,9 +1,12 @@
 import { useRef, useState } from 'react';
-import { Crosshair, Hand, RotateCw } from 'lucide-react';
+import { ArrowUp, Crosshair, Focus, Hand, RotateCw } from 'lucide-react';
+import type { MobileHudLayout } from '../game/mobileHudLayout';
 import type { HudSnapshot } from '../game/types';
+import { CrouchIcon, StandIcon } from './MobileIcons';
 
 interface TouchControlsProps {
   hud: HudSnapshot;
+  layout: MobileHudLayout;
   onMove: (nx: number, ny: number, sprint: boolean) => void;
   onLookDelta: (dx: number, dy: number) => void;
   onTapWorld: (clientX: number, clientY: number) => void;
@@ -15,10 +18,11 @@ interface TouchControlsProps {
   onPickup: () => void;
 }
 
-const STICK_RADIUS = 46;
+const STICK_RADIUS = 44;
 
 export function TouchControls({
   hud,
+  layout,
   onMove,
   onLookDelta,
   onTapWorld,
@@ -35,43 +39,62 @@ export function TouchControls({
   const lookPointerId = useRef<number | null>(null);
   const lookStart = useRef({ x: 0, y: 0, time: 0, moved: 0 });
   const lastLook = useRef({ x: 0, y: 0 });
+  const firePointerId = useRef<number | null>(null);
+  const lastFireLook = useRef({ x: 0, y: 0 });
+
+  const safeCapture = (el: HTMLElement, pointerId: number) => {
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // Synthetic/virtual pointers in some browsers may skip capture gracefully
+    }
+  };
 
   const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     e.stopPropagation();
     if (movePointerId.current !== null) return;
     movePointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
     moveOrigin.current = {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
     };
-    updateStick(e.clientX, e.clientY);
+    updateStick(e.clientX, e.clientY, rect.width / 2);
   };
 
-  const updateStick = (cx: number, cy: number) => {
+  const updateStick = (cx: number, cy: number, visualRadius = STICK_RADIUS) => {
+    const maxR = Math.max(24, visualRadius * 0.88);
     let dx = cx - moveOrigin.current.x;
     let dy = cy - moveOrigin.current.y;
     const dist = Math.hypot(dx, dy);
-    if (dist > STICK_RADIUS) {
-      dx = (dx / dist) * STICK_RADIUS;
-      dy = (dy / dist) * STICK_RADIUS;
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
     }
-    setKnob({ x: dx, y: dy, active: true });
-    const nx = dx / STICK_RADIUS;
-    const ny = dy / STICK_RADIUS;
-    const sprint = dist > STICK_RADIUS * 0.86 && ny < -0.55;
+    setKnob({
+      x: dx / (layout.joystick.scale || 1),
+      y: dy / (layout.joystick.scale || 1),
+      active: true,
+    });
+    const nx = dx / maxR;
+    const ny = dy / maxR;
+    const sprint = dist > maxR * 0.86 && ny < -0.55;
     onMove(nx, ny, sprint);
   };
 
   const handleStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== movePointerId.current) return;
+    e.preventDefault();
     e.stopPropagation();
-    updateStick(e.clientX, e.clientY);
+    const rect = e.currentTarget.getBoundingClientRect();
+    updateStick(e.clientX, e.clientY, rect.width / 2);
   };
 
   const handleStickUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== movePointerId.current) return;
+    e.preventDefault();
     e.stopPropagation();
     movePointerId.current = null;
     setKnob({ x: 0, y: 0, active: false });
@@ -79,15 +102,17 @@ export function TouchControls({
   };
 
   const handleLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     if (lookPointerId.current !== null) return;
     lookPointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     lastLook.current = { x: e.clientX, y: e.clientY };
     lookStart.current = { x: e.clientX, y: e.clientY, time: performance.now(), moved: 0 };
   };
 
   const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== lookPointerId.current) return;
+    e.preventDefault();
     const dx = e.clientX - lastLook.current.x;
     const dy = e.clientY - lastLook.current.y;
     lastLook.current = { x: e.clientX, y: e.clientY };
@@ -104,40 +129,92 @@ export function TouchControls({
     }
   };
 
-  const stopBubble = (e: React.PointerEvent) => e.stopPropagation();
+  const handleFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (firePointerId.current !== null) return;
+    firePointerId.current = e.pointerId;
+    lastFireLook.current = { x: e.clientX, y: e.clientY };
+    safeCapture(e.currentTarget, e.pointerId);
+    onFire(true);
+  };
+
+  const handleFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== firePointerId.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // Allow subtle aim tracking while holding the fire button (COD:M feel)
+    const dx = e.clientX - lastFireLook.current.x;
+    const dy = e.clientY - lastFireLook.current.y;
+    lastFireLook.current = { x: e.clientX, y: e.clientY };
+    if (lookPointerId.current === null && (dx !== 0 || dy !== 0)) {
+      onLookDelta(dx, dy);
+    }
+  };
+
+  const handleFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerId !== firePointerId.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    firePointerId.current = null;
+    onFire(false);
+  };
+
+  // Trigger instant actions on pointerDown so multi-touch never suppresses/delays them behind synthetic click events
+  const instantTap =
+    (action: () => void) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      action();
+    };
+
+  const placeStyle = (id: keyof MobileHudLayout): React.CSSProperties => {
+    const p = layout[id];
+    return {
+      left: `${(p.xPct * 100).toFixed(2)}%`,
+      top: `${(p.yPct * 100).toFixed(2)}%`,
+      transform: `translate(-50%, -50%) scale(${p.scale})`,
+      opacity: p.opacity,
+    };
+  };
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none select-none" data-testid="touch-controls">
+    <div
+      className="fixed inset-0 z-10 pointer-events-none select-none touch-none"
+      data-testid="touch-controls"
+    >
       {/* Full play-area touch look / tap-to-pickup surface (under thumb buttons) */}
       <div
-        className="absolute top-12 right-0 bottom-0 left-0 pointer-events-auto"
+        className="absolute top-12 right-0 bottom-0 left-0 pointer-events-auto touch-none"
         onPointerDown={handleLookDown}
         onPointerMove={handleLookMove}
         onPointerUp={handleLookUp}
         onPointerCancel={handleLookUp}
+        onLostPointerCapture={handleLookUp}
         aria-label="Touch look and weapon tap area"
       />
 
-      {/* Left thumb virtual movement joystick (compacts neatly in phone landscape) */}
+      {/* Customizable movement joystick */}
       <div
-        className="absolute bottom-5 left-5 [@media(max-height:520px)]:bottom-3 [@media(max-height:520px)]:left-4 w-28 h-28 [@media(max-height:520px)]:w-24 [@media(max-height:520px)]:h-24 rounded-full pointer-events-auto flex items-center justify-center"
+        className="fixed w-24 h-24 rounded-full pointer-events-auto flex items-center justify-center touch-none"
+        data-testid="touch-btn-joystick"
         style={{
+          ...placeStyle('joystick'),
           backgroundColor: 'rgba(18, 22, 16, 0.34)',
           border: '2px solid rgba(235, 238, 226, 0.30)',
-          marginBottom: 'env(safe-area-inset-bottom)',
-          marginLeft: 'env(safe-area-inset-left)',
         }}
         onPointerDown={handleStickDown}
         onPointerMove={handleStickMove}
         onPointerUp={handleStickUp}
         onPointerCancel={handleStickUp}
+        onLostPointerCapture={handleStickUp}
         role="group"
         aria-label="Movement joystick"
       >
-        <div className="absolute w-12 h-px bg-white/15" />
-        <div className="absolute h-12 w-px bg-white/15" />
+        <div className="absolute w-10 h-px bg-white/15" />
+        <div className="absolute h-10 w-px bg-white/15" />
         <div
-          className="w-11 h-11 [@media(max-height:520px)]:w-9 [@media(max-height:520px)]:h-9 rounded-full transition-colors"
+          className="w-9 h-9 rounded-full transition-colors"
           style={{
             transform: `translate(${knob.x}px, ${knob.y}px)`,
             backgroundColor: knob.active ? 'rgba(217, 178, 90, 0.88)' : 'rgba(238, 241, 232, 0.44)',
@@ -146,127 +223,114 @@ export function TouchControls({
         />
       </div>
 
-      {/* Right thumb tactical action cluster (compact horizontal ergonomics in landscape) */}
-      <div
-        className="absolute bottom-5 right-5 [@media(max-height:520px)]:bottom-3 [@media(max-height:520px)]:right-4 flex flex-col items-end gap-2.5 [@media(max-height:520px)]:gap-1.5 pointer-events-none"
+      {/* Icon-only contextual pickup button (instant multi-touch safe) */}
+      {hud.canPickup && !hud.hasWeapon && (
+        <button
+          type="button"
+          data-testid="touch-btn-pickup"
+          onPointerDown={instantTap(onPickup)}
+          className="fixed pointer-events-auto touch-none w-12 h-12 rounded-full flex items-center justify-center text-[#171b14] bg-[#d9b25a] active:bg-[#e7c46f] shadow-md"
+          style={{
+            ...placeStyle('pickup'),
+            border: '2px solid rgba(248, 245, 232, 0.65)',
+          }}
+          aria-label="Pick up M1 Carbine"
+        >
+          <Hand className="w-5 h-5 stroke-[2.2]" />
+        </button>
+      )}
+
+      {/* Icon-only Reload button (instant multi-touch safe) */}
+      {hud.hasWeapon && (
+        <button
+          type="button"
+          data-testid="touch-btn-reload"
+          onPointerDown={instantTap(onReload)}
+          className="fixed pointer-events-auto touch-none w-11 h-11 rounded-full flex items-center justify-center text-[#eef1e8] active:scale-95"
+          style={{
+            ...placeStyle('reload'),
+            backgroundColor: 'rgba(18, 22, 16, 0.58)',
+            border: '1.5px solid rgba(235, 238, 226, 0.36)',
+          }}
+          aria-label="Reload"
+        >
+          <RotateCw className="w-5 h-5" />
+        </button>
+      )}
+
+      {/* Icon-only Crouch / Stand toggle button (instant multi-touch safe) */}
+      <button
+        type="button"
+        data-testid="touch-btn-crouch"
+        onPointerDown={instantTap(onToggleCrouch)}
+        className="fixed pointer-events-auto touch-none w-11 h-11 rounded-full flex items-center justify-center active:scale-95"
         style={{
-          marginBottom: 'env(safe-area-inset-bottom)',
-          marginRight: 'env(safe-area-inset-right)',
+          ...placeStyle('crouch'),
+          backgroundColor: hud.crouching ? 'rgba(217, 178, 90, 0.9)' : 'rgba(18, 22, 16, 0.62)',
+          color: hud.crouching ? '#171b14' : '#eef1e8',
+          border: '1.5px solid rgba(235, 238, 226, 0.36)',
         }}
+        aria-label={hud.crouching ? 'Stand up' : 'Crouch'}
       >
-        {/* Contextual quick pickup button alongside tapping directly on the 3D weapon */}
-        {hud.canPickup && !hud.hasWeapon && (
-          <button
-            type="button"
-            onPointerDown={stopBubble}
-            onClick={onPickup}
-            className="pointer-events-auto flex items-center gap-2 px-4 h-11 rounded-sm font-semibold text-xs tracking-wider uppercase text-[#171b14] bg-[#d9b25a] active:bg-[#e7c46f] shadow-md"
-            aria-label="Pick up M1 Carbine"
-          >
-            <Hand className="w-4 h-4" />
-            <span>Pick Up</span>
-          </button>
-        )}
+        {hud.crouching ? <StandIcon className="w-5 h-5" /> : <CrouchIcon className="w-5 h-5" />}
+      </button>
 
-        <div className="flex items-end gap-2.5 [@media(max-height:520px)]:gap-2">
-          {/* Secondary utility stack (Crouch + Reload) */}
-          <div className="flex flex-col [@media(max-height:520px)]:flex-row gap-2">
-            {hud.hasWeapon && (
-              <button
-                type="button"
-                onPointerDown={stopBubble}
-                onClick={onReload}
-                className="pointer-events-auto w-11 h-11 rounded-full flex items-center justify-center text-[#eef1e8] active:scale-95"
-                style={{
-                  backgroundColor: 'rgba(18, 22, 16, 0.56)',
-                  border: '1.5px solid rgba(235, 238, 226, 0.34)',
-                }}
-                aria-label="Reload"
-              >
-                <RotateCw className="w-4 h-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onPointerDown={stopBubble}
-              onClick={onToggleCrouch}
-              className="pointer-events-auto px-3 h-11 rounded-full flex items-center justify-center text-[10px] font-semibold uppercase tracking-wide active:scale-95"
-              style={{
-                backgroundColor: hud.crouching ? 'rgba(217, 178, 90, 0.9)' : 'rgba(18, 22, 16, 0.62)',
-                color: hud.crouching ? '#171b14' : '#eef1e8',
-                border: '1.5px solid rgba(235, 238, 226, 0.36)',
-              }}
-              aria-label="Toggle crouch"
-            >
-              {hud.crouching ? 'Stand' : 'Crouch'}
-            </button>
-          </div>
+      {/* Icon-only ADS button (instant multi-touch safe) */}
+      {hud.hasWeapon && (
+        <button
+          type="button"
+          data-testid="touch-btn-ads"
+          onPointerDown={instantTap(onToggleAds)}
+          className="fixed pointer-events-auto touch-none w-11 h-11 rounded-full flex items-center justify-center active:scale-95"
+          style={{
+            ...placeStyle('ads'),
+            backgroundColor: hud.ads ? 'rgba(217, 178, 90, 0.9)' : 'rgba(18, 22, 16, 0.58)',
+            color: hud.ads ? '#171b14' : '#eef1e8',
+            border: '1.5px solid rgba(235, 238, 226, 0.36)',
+          }}
+          aria-label="Toggle aim down sights"
+        >
+          <Focus className="w-5 h-5" />
+        </button>
+      )}
 
-          {/* Primary Jump + ADS + Fire cluster */}
-          <div className="flex flex-col items-end gap-2 [@media(max-height:520px)]:gap-1.5">
-            <div className="flex gap-2">
-              {hud.hasWeapon && (
-                <button
-                  type="button"
-                  onPointerDown={stopBubble}
-                  onClick={onToggleAds}
-                  className="pointer-events-auto w-12 h-12 [@media(max-height:520px)]:w-11 [@media(max-height:520px)]:h-11 rounded-full flex items-center justify-center text-[10px] font-semibold uppercase tracking-wide active:scale-95"
-                  style={{
-                    backgroundColor: hud.ads ? 'rgba(217, 178, 90, 0.9)' : 'rgba(18, 22, 16, 0.56)',
-                    color: hud.ads ? '#171b14' : '#eef1e8',
-                    border: '1.5px solid rgba(235, 238, 226, 0.36)',
-                  }}
-                  aria-label="Toggle aim down sights"
-                >
-                  ADS
-                </button>
-              )}
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onJump();
-                }}
-                className="pointer-events-auto w-12 h-12 [@media(max-height:520px)]:w-11 [@media(max-height:520px)]:h-11 rounded-full flex items-center justify-center text-[10px] font-semibold uppercase tracking-wide text-[#eef1e8] active:scale-95"
-                style={{
-                  backgroundColor: 'rgba(18, 22, 16, 0.56)',
-                  border: '1.5px solid rgba(235, 238, 226, 0.36)',
-                }}
-                aria-label="Jump"
-              >
-                Jump
-              </button>
-            </div>
+      {/* Icon-only Jump button (instant multi-touch safe) */}
+      <button
+        type="button"
+        data-testid="touch-btn-jump"
+        onPointerDown={instantTap(onJump)}
+        className="fixed pointer-events-auto touch-none w-11 h-11 rounded-full flex items-center justify-center text-[#eef1e8] active:scale-95"
+        style={{
+          ...placeStyle('jump'),
+          backgroundColor: 'rgba(18, 22, 16, 0.58)',
+          border: '1.5px solid rgba(235, 238, 226, 0.36)',
+        }}
+        aria-label="Jump"
+      >
+        <ArrowUp className="w-5 h-5 stroke-[2.3]" />
+      </button>
 
-            {hud.hasWeapon && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  onFire(true);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  onFire(false);
-                }}
-                onPointerCancel={(e) => {
-                  e.stopPropagation();
-                  onFire(false);
-                }}
-                className="pointer-events-auto w-16 h-16 [@media(max-height:520px)]:w-14 [@media(max-height:520px)]:h-14 rounded-full flex items-center justify-center text-[#171b14] active:scale-95 shadow-lg"
-                style={{
-                  backgroundColor: 'rgba(217, 178, 90, 0.88)',
-                  border: '2px solid rgba(248, 245, 232, 0.65)',
-                }}
-                aria-label="Fire weapon"
-              >
-                <Crosshair className="w-6 h-6 stroke-[2.2]" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
+      {/* Icon-only Fire button (independent pointerId + aim-while-firing support) */}
+      {hud.hasWeapon && (
+        <button
+          type="button"
+          data-testid="touch-btn-fire"
+          onPointerDown={handleFireDown}
+          onPointerMove={handleFireMove}
+          onPointerUp={handleFireUp}
+          onPointerCancel={handleFireUp}
+          onLostPointerCapture={handleFireUp}
+          className="fixed pointer-events-auto touch-none w-14 h-14 rounded-full flex items-center justify-center text-[#171b14] active:scale-95 shadow-lg"
+          style={{
+            ...placeStyle('fire'),
+            backgroundColor: 'rgba(217, 178, 90, 0.88)',
+            border: '2px solid rgba(248, 245, 232, 0.65)',
+          }}
+          aria-label="Fire weapon"
+        >
+          <Crosshair className="w-6 h-6 stroke-[2.2]" />
+        </button>
+      )}
     </div>
   );
 }

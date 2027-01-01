@@ -15,10 +15,23 @@ export interface BoxCollider {
   height: number;
 }
 
+export type WeaponCategory =
+  | 'semi_auto_rifle'
+  | 'bolt_action_rifle'
+  | 'full_auto_rifle'
+  | 'smg'
+  | 'shotgun'
+  | 'pistol';
+
+export type FireMode = 'semi' | 'burst' | 'auto';
+
 export interface WeaponSpec {
   id: string;
   name: string;
+  category: WeaponCategory;
+  fireMode: FireMode;
   caliber: string;
+  iconPath: string;
   magSize: number;
   reserveStart: number;
   reloadSeconds: number;
@@ -100,6 +113,9 @@ export interface HudSnapshot {
   phase: GamePhase;
   hasWeapon: boolean;
   weaponName: string;
+  weaponCategory: WeaponCategory;
+  fireMode: FireMode;
+  weaponIconPath: string;
   caliber: string;
   ammo: number;
   magSize: number;

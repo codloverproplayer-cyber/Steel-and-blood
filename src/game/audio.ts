@@ -1,10 +1,16 @@
 /**
- * Zero-dependency Web Audio synthesizer for snappy temporary FPS foley
- * (M1 Carbine crack, bolt cycle, reload clicks, pickup, hit tick, KO thud, footstep).
+ * Lightweight Web Audio mixer for M1 Garand foley & crisp FPS cues
+ * (sampled .30-06 crack, flight hiss, empty clip PING, en-bloc reload, hit/KO, footstep).
  */
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private shotBuffer: AudioBuffer | null = null;
+  private tailBuffer: AudioBuffer | null = null;
+  private pingBuffer: AudioBuffer | null = null;
+  private reloadBuffer: AudioBuffer | null = null;
+  private reloadSource: AudioBufferSourceNode | null = null;
+  private samplesLoading = false;
   private muted = false;
 
   unlock(): void {
@@ -20,6 +26,34 @@ export class ProceduralAudio {
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
+    this.preloadSamples();
+  }
+
+  private preloadSamples(): void {
+    if (this.samplesLoading || !this.ctx) return;
+    this.samplesLoading = true;
+    const ctx = this.ctx;
+    const loadOne = async (url: string): Promise<AudioBuffer | null> => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const ab = await res.arrayBuffer();
+        return await ctx.decodeAudioData(ab);
+      } catch {
+        return null;
+      }
+    };
+    void Promise.all([
+      loadOne('/assets/audio/m1-shot.mp3'),
+      loadOne('/assets/audio/m1-tail.mp3'),
+      loadOne('/assets/audio/m1-ping.mp3'),
+      loadOne('/assets/audio/m1-garand-reload.mp3'),
+    ]).then(([shot, tail, ping, reload]) => {
+      if (shot) this.shotBuffer = shot;
+      if (tail) this.tailBuffer = tail;
+      if (ping) this.pingBuffer = ping;
+      if (reload) this.reloadBuffer = reload;
+    });
   }
 
   setMuted(muted: boolean): void {
@@ -32,7 +66,7 @@ export class ProceduralAudio {
 
   private createNoiseBuffer(): void {
     if (!this.ctx) return;
-    const len = Math.floor(this.ctx.sampleRate * 0.45);
+    const len = Math.floor(this.ctx.sampleRate * 0.72);
     const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < len; i++) {
@@ -46,49 +80,98 @@ export class ProceduralAudio {
     return this.ctx;
   }
 
+  private playBuffer(buffer: AudioBuffer, gainValue: number, rate = 1.0): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    const g = ctx.createGain();
+    g.gain.value = gainValue;
+    src.connect(g).connect(ctx.destination);
+    src.start(ctx.currentTime);
+  }
+
+  /**
+   * Exact dry M1 Carbine shot (2.0 KB AudioBuffer, zero tail hiss) with slight pitch variation.
+   * Falls back to procedural crack only before the tiny buffer finishes decoding.
+   */
   playShot(): void {
     const ctx = this.ready();
-    if (!ctx || !this.noiseBuffer) return;
+    if (!ctx) return;
+    if (this.shotBuffer) {
+      const rate = 0.985 + Math.random() * 0.03;
+      this.playBuffer(this.shotBuffer, 0.95, rate);
+      return;
+    }
+    if (!this.noiseBuffer) return;
     const t = ctx.currentTime;
-    const pitchJitter = 0.94 + Math.random() * 0.12;
+    const jitter = 0.97 + Math.random() * 0.06;
 
-    // 1. Crisp supersonic crack (high-passed noise burst)
-    const crack = ctx.createBufferSource();
-    crack.buffer = this.noiseBuffer;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(1650 * pitchJitter, t);
-    hp.Q.setValueAtTime(0.9, t);
-    const cGain = ctx.createGain();
-    cGain.gain.setValueAtTime(0.42, t);
-    cGain.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-    crack.connect(hp).connect(cGain).connect(ctx.destination);
-    crack.start(t);
-    crack.stop(t + 0.12);
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(380 * jitter, t);
+    bp.Q.setValueAtTime(1.1, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.65, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    snap.connect(bp).connect(g).connect(ctx.destination);
+    snap.start(t);
+    snap.stop(t + 0.12);
+  }
 
-    // 2. Compact punchy low thump (carbine body)
+  /**
+   * Exact outdoor bullet-flight / echo tail hiss (3.3 KB AudioBuffer).
+   * Triggered ONLY after you stop shooting (or empty the magazine).
+   */
+  playBulletTailHiss(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (this.tailBuffer) {
+      const rate = 0.98 + Math.random() * 0.04;
+      this.playBuffer(this.tailBuffer, 0.85, rate);
+      return;
+    }
+    if (!this.noiseBuffer) return;
+    const t = ctx.currentTime;
+    const air = ctx.createBufferSource();
+    air.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(2200, t);
+    bp.frequency.exponentialRampToValueAtTime(1250, t + 0.25);
+    bp.Q.setValueAtTime(0.75, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+    air.connect(bp).connect(g).connect(ctx.destination);
+    air.start(t);
+    air.stop(t + 0.3);
+  }
+
+  /**
+   * Exact iconic empty-mag metallic "PING!" (12 KB AudioBuffer) played when the final round runs dry.
+   */
+  playEmptyPing(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (this.pingBuffer) {
+      this.playBuffer(this.pingBuffer, 0.88, 1.0);
+      return;
+    }
+    const t = ctx.currentTime;
     const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(185 * pitchJitter, t);
-    osc.frequency.exponentialRampToValueAtTime(54, t + 0.09);
-    const oGain = ctx.createGain();
-    oGain.gain.setValueAtTime(0.32, t);
-    oGain.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
-    osc.connect(oGain).connect(ctx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(4153, t);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.65);
+    osc.connect(g).connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.11);
-
-    // 3. Subtle steel bolt snap
-    const bolt = ctx.createOscillator();
-    bolt.type = 'square';
-    bolt.frequency.setValueAtTime(760 * pitchJitter, t + 0.035);
-    bolt.frequency.exponentialRampToValueAtTime(320, t + 0.065);
-    const bGain = ctx.createGain();
-    bGain.gain.setValueAtTime(0.04, t + 0.035);
-    bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
-    bolt.connect(bGain).connect(ctx.destination);
-    bolt.start(t + 0.035);
-    bolt.stop(t + 0.075);
+    osc.stop(t + 0.68);
   }
 
   playEmptyClick(): void {
@@ -157,10 +240,45 @@ export class ProceduralAudio {
     });
   }
 
-  playReloadStart(): void {
+  hasGarandReloadSample(): boolean {
+    return this.reloadBuffer !== null;
+  }
+
+  stopGarandReload(): void {
+    if (this.reloadSource) {
+      try {
+        this.reloadSource.stop();
+      } catch {
+        // Already stopped
+      }
+      this.reloadSource = null;
+    }
+  }
+
+  playGarandReload(delaySec = 0, offsetSec = 0): boolean {
+    const ctx = this.ready();
+    if (!ctx || !this.reloadBuffer) return false;
+    this.stopGarandReload();
+    const src = ctx.createBufferSource();
+    src.buffer = this.reloadBuffer;
+    const g = ctx.createGain();
+    g.gain.value = 0.92;
+    src.connect(g).connect(ctx.destination);
+    src.onended = () => {
+      if (this.reloadSource === src) this.reloadSource = null;
+    };
+    this.reloadSource = src;
+    const safeDelay = Math.max(0, delaySec);
+    const safeOffset = Math.max(0, Math.min(this.reloadBuffer.duration - 0.05, offsetSec));
+    src.start(ctx.currentTime + safeDelay, safeOffset);
+    return true;
+  }
+
+  playReloadStart(delaySec = 0, offsetSec = 0): void {
+    if (this.playGarandReload(delaySec, offsetSec)) return;
     const ctx = this.ready();
     if (!ctx) return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + Math.max(0, delaySec);
     const osc = ctx.createOscillator();
     osc.type = 'square';
     osc.frequency.setValueAtTime(520, t);
@@ -174,6 +292,7 @@ export class ProceduralAudio {
   }
 
   playMagOut(): void {
+    if (this.reloadSource) return;
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -190,6 +309,7 @@ export class ProceduralAudio {
   }
 
   playMagIn(): void {
+    if (this.reloadSource) return;
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -209,6 +329,7 @@ export class ProceduralAudio {
   }
 
   playBoltRack(): void {
+    if (this.reloadSource) return;
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -235,6 +356,7 @@ export class ProceduralAudio {
   }
 
   playReloadComplete(): void {
+    if (this.reloadSource) return;
     const ctx = this.ready();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -268,10 +390,16 @@ export class ProceduralAudio {
   }
 
   dispose(): void {
+    this.stopGarandReload();
     if (this.ctx) {
       void this.ctx.close().catch(() => {});
       this.ctx = null;
     }
     this.noiseBuffer = null;
+    this.shotBuffer = null;
+    this.tailBuffer = null;
+    this.pingBuffer = null;
+    this.reloadBuffer = null;
+    this.samplesLoading = false;
   }
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { M1_CARBINE, WORLD_RADIUS } from '../game/constants.ts';
+import { M1_GARAND, WORLD_RADIUS } from '../game/constants.ts';
 import { computeDamageAtDistance } from '../game/ballistics.ts';
 import {
   LAN_MAX_PLAYERS_PER_ROOM,
@@ -20,7 +20,7 @@ interface InternalPlayer extends LanPlayerState {
 
 const MAX_MOVE_SPEED_EPS = 14.5; // generous cap above sprint to absorb jitter without enabling teleport hacks
 const MAX_HIT_RANGE = 110;
-const MIN_SHOT_INTERVAL_MS = Math.floor(1000 / (M1_CARBINE.fireRateRps * 1.15));
+const MIN_SHOT_INTERVAL_MS = Math.floor(1000 / (M1_GARAND.fireRateRps * 1.15));
 
 function isFiniteNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
@@ -237,7 +237,7 @@ export class LanRoom {
 
     const validZone: LanHitZone =
       zone === 'head' || zone === 'limb' || zone === 'torso' ? zone : 'torso';
-    const damage = computeDamageAtDistance(M1_CARBINE, distance, validZone);
+    const damage = computeDamageAtDistance(M1_GARAND, distance, validZone);
     victim.hp = Math.max(0, victim.hp - damage);
     let eliminated = false;
     if (victim.hp <= 0) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   COVER_COLLIDERS,
   DUMMY_RESPAWN_SECONDS,
-  M1_CARBINE,
+  M1_GARAND,
   PLAYER_RADIUS,
   SPAWN_POS,
   WEAPON_SPAWN_POS,
@@ -43,7 +43,7 @@ test('weapon pickup range check distinguishes near vs far', () => {
     WEAPON_SPAWN_POS.z + 0.5,
     WEAPON_SPAWN_POS.x,
     WEAPON_SPAWN_POS.z,
-    M1_CARBINE.pickupRadius
+    M1_GARAND.pickupRadius
   );
   assert.equal(near.canPickup, true);
 
@@ -52,15 +52,15 @@ test('weapon pickup range check distinguishes near vs far', () => {
     SPAWN_POS.z,
     WEAPON_SPAWN_POS.x,
     WEAPON_SPAWN_POS.z,
-    M1_CARBINE.pickupRadius
+    M1_GARAND.pickupRadius
   );
   assert.equal(far.canPickup, false);
 });
 
-test('reload tops up magazine correctly from reserve without overdrawing', () => {
-  assert.deepEqual(resolveReload(5, 60, 15), { ammo: 15, reserve: 50 });
-  assert.deepEqual(resolveReload(10, 3, 15), { ammo: 13, reserve: 0 });
-  assert.deepEqual(resolveReload(15, 30, 15), { ammo: 15, reserve: 30 });
+test('reload tops up clip correctly from reserve without overdrawing', () => {
+  assert.deepEqual(resolveReload(0, 48, 8), { ammo: 8, reserve: 40 });
+  assert.deepEqual(resolveReload(5, 2, 8), { ammo: 7, reserve: 0 });
+  assert.deepEqual(resolveReload(8, 32, 8), { ammo: 8, reserve: 32 });
 });
 
 test('dummy takes damage, topples on KO, and respawns cleanly after delay', () => {
